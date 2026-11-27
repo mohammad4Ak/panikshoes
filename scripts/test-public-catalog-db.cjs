@@ -74,12 +74,19 @@ async function insertFixtures(tx) {
       ${sale?.price ?? null}, ${sale?.start ?? null}, ${sale?.end ?? null},
       ARRAY[${'/cover/' + id + '.webp'}, '/unneeded-gallery.webp'],
       ${number === 52 ? 'formal' : 'daily'}, ${number !== 47}, ${number === 46 ? 0 : 7},
-      ${viewCount}, ${now}, ${now})`
+      ${viewCount}, ${now}, ${now}, 'PUBLISHED')`
   })
   await tx.$executeRaw(Prisma.sql`INSERT INTO pg_temp."Product"
     ("id", "code", "name", "slug", "description", "price", "salePrice", "saleStartsAt", "saleEndsAt",
-      "images", "categoryId", "inventoryConfigured", "stock", "viewCount", "createdAt", "updatedAt")
+      "images", "categoryId", "inventoryConfigured", "stock", "viewCount", "createdAt", "updatedAt", "status")
     VALUES ${Prisma.join(products)}`)
+
+  await tx.$executeRaw`INSERT INTO pg_temp."Product"
+    ("id", "code", "name", "slug", "description", "price", "categoryId",
+      "inventoryConfigured", "stock", "createdAt", "updatedAt", "status")
+    VALUES
+      ('draft-model', 'DRAFT-LIFECYCLE', 'مدل پیش‌نویس', 'draft-model', '', NULL, NULL, false, 0, ${now}, ${now}, 'DRAFT'),
+      ('archive-model', 'ARCHIVE-LIFECYCLE', 'مدل بایگانی‌شده', 'archive-model', '', 90, 'daily', true, 5, ${now}, ${now}, 'ARCHIVED')`
 
   await tx.$executeRaw`INSERT INTO pg_temp."ProductReview" ("id", "productId", "userId", "rating", "status", "updatedAt") VALUES
     ('review-1', 'model-51', 'reader-a', 5, 'APPROVED', ${now}),
@@ -155,6 +162,7 @@ async function testCatalog() {
       assert.equal(second.total, 51)
       assert.deepEqual(ids(await catalog({ cat: 'daily', page: '4' })), [])
       assert.equal((await catalog({ cat: 'missing' })).total, 0)
+      assert.equal((await catalog({ q: 'LIFECYCLE' })).total, 0)
       assert.equal(first.items[0].images.length, 1)
       assert.equal(Object.hasOwn(first.items[0], 'variants'), false)
       assert.equal(Object.hasOwn(first.items[0], 'description'), false)

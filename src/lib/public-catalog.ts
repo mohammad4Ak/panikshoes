@@ -102,7 +102,7 @@ export async function readPublicCatalog(params: URLSearchParams, now = new Date(
         SELECT p."salePrice" >= 1 AND p."salePrice" < p."price"
           AND (p."saleStartsAt" IS NULL OR p."saleEndsAt" IS NULL OR p."saleStartsAt" < p."saleEndsAt") AS valid
       ) sale
-      WHERE ${search}
+      WHERE p."status" = 'PUBLISHED' AND ${search}
         ${category && category !== 'ALL' ? Prisma.sql`AND p."categoryId" = ${category}` : Prisma.empty}
         ${params.get('stock') === '1' ? Prisma.sql`AND p."inventoryConfigured" = TRUE AND p."stock" > 0` : Prisma.empty}
     ), matching AS (

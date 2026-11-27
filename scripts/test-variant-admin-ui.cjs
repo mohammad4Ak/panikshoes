@@ -16,7 +16,7 @@ const settle = () => new Promise(setImmediate)
 function nodes(tree) { return Array.isArray(tree) ? tree.flatMap(nodes) : tree?.props ? [tree, ...nodes(tree.props.children)] : [] }
 function text(tree) { return Array.isArray(tree) ? tree.map(text).join('') : tree && typeof tree === 'object' ? text(tree.props?.children) : tree == null || typeof tree === 'boolean' ? '' : String(tree) }
 function mount(initial = product(), queues = {}) {
-  const slots = [], effects = [], requests = []
+  const slots = [], effects = [], requests = [], confirmations = []
   let cursor = 0, tree
   const same = (a, b) => a && b && a.length === b.length && a.every((value, index) => Object.is(value, b[index]))
   const react = {
@@ -44,10 +44,10 @@ function mount(initial = product(), queues = {}) {
   vm.runInNewContext(transformSync(readFileSync(path.join(__dirname, '../src/app/admin/products/page.tsx'), 'utf8'), { loader: 'tsx', format: 'cjs', target: 'es2022', jsx: 'automatic' }).code, {
     module: result, AbortController, Date, Error, TypeError,
     fetch: async (url, options = {}) => { requests.push({ url, ...options }); const queue = queues[(options.method || 'GET') + ' ' + url]; const value = queue?.length ? queue.shift() : response(options.method ? initial : url === '/api/categories' ? [category] : [initial]); if (value instanceof Error) throw value; return typeof value === 'function' ? value(options) : value },
-    confirm: () => true, require(name) { if (name.endsWith('.css')) return { __esModule: true, default: new Proxy({}, { get: (_, key) => key }) }; assert.ok(name in dependencies, name); return dependencies[name] },
+    confirm: message => { confirmations.push(message); return true }, require(name) { if (name.endsWith('.css')) return { __esModule: true, default: new Proxy({}, { get: (_, key) => key }) }; assert.ok(name in dependencies, name); return dependencies[name] },
   })
   const render = () => { cursor = 0; tree = result.exports.default(); effects.splice(0).forEach(effect => effect()); return tree }
-  render(); return { render, requests, get tree() { return tree }, unmount() { slots.forEach(slot => slot?.cleanup?.()) } }
+  render(); return { render, requests, confirmations, get tree() { return tree }, unmount() { slots.forEach(slot => slot?.cleanup?.()) } }
 }
 const find = (app, predicate) => nodes(app.tree).find(predicate)
 const button = (app, label) => find(app, node => node.type === 'button' && text(node).trim() === label)
@@ -105,8 +105,91 @@ test('Legacy stock is never guessed into cells; explicit activation can configur
 test('Creation sends a complete explicit zero-based matrix rather than a legacy total', async () => {
   const app = await ready(); button(app, 'محصول جدید').props.onClick(); app.render()
   change(app, field(app, 'product-code'), 'PANIK-622')
+  change(app, field(app, 'product-inventory-sizes'), '40, 41, 42, 43')
+  change(app, field(app, 'product-inventory-colors'), 'مشکی, سفید')
   assert.equal(cells(app).length, 8); change(app, cell(app, 40, 'مشکی'), '5'); await save(app)
   const payload = JSON.parse(writes(app)[0].body); assert.equal(writes(app)[0].method, 'POST'); assert.equal(payload.variants.length, 8); assert.equal(payload.variants[0].stock, 5); assert.equal(Object.hasOwn(payload, 'stock'), false); assert.equal(Object.hasOwn(payload, 'expectedInventoryVersion'), false); app.unmount()
+})
+
+test('Creating a draft needs only its name and unique code and sends no placeholder data', async () => {
+  const app = await ready(); button(app, 'محصول جدید').props.onClick(); app.render()
+  assert.ok(field(app, 'product-name').props.required)
+  assert.ok(field(app, 'product-code').props.required)
+  assert.equal(field(app, 'product-price').props.required, false)
+  assert.equal(field(app, 'product-category').props.required, false)
+  assert.ok(button(app, 'ذخیرهٔ پیش‌نویس'))
+  change(app, field(app, 'product-name'), 'مدل آماده‌نشده')
+  change(app, field(app, 'product-code'), '۰۰۶۲۲')
+  await save(app)
+  const payload = JSON.parse(writes(app)[0].body)
+  assert.equal(payload.name, 'مدل آماده‌نشده')
+  assert.equal(payload.code, '00622')
+  assert.equal(payload.price, null)
+  assert.equal(payload.categoryId, null)
+  assert.deepEqual(payload.images, [])
+  for (const key of ['variants', 'sizes', 'colors']) assert.equal(Object.hasOwn(payload, key), false)
+  app.unmount()
+})
+
+test('An existing draft can clear optional fields without overwriting inventory', async () => {
+  const app = await ready(product({ status: 'DRAFT', pricingVersion: 3 }))
+  edit(app)
+  change(app, field(app, 'product-price'), '')
+  change(app, field(app, 'product-category'), '')
+  find(app, node => node.type === 'Images').props.onChange([]); app.render()
+  await save(app)
+  const payload = JSON.parse(writes(app)[0].body)
+  assert.equal(payload.price, null)
+  assert.equal(payload.categoryId, null)
+  assert.deepEqual(payload.images, [])
+  assert.equal(payload.expectedPricing.price, 100_000)
+  assert.equal(payload.expectedPricing.pricingVersion, 3)
+  assert.equal(Object.hasOwn(payload, 'variants'), false)
+  app.unmount()
+})
+
+test('Admin can publish a draft, archive with confirmation and restore it to draft', async () => {
+  const draft = product({ status: 'DRAFT', price: null, category: null, categoryId: null })
+  const readyDraft = product({ status: 'DRAFT' })
+  const app = await ready(draft, {
+    'GET /api/products': [response([draft]), response([readyDraft])],
+    'PUT /api/products/shoe': [response(readyDraft)],
+    'PATCH /api/products/shoe': [
+      response({ error: 'قیمت برای انتشار لازم است.' }, 400), response({ id: 'shoe', status: 'PUBLISHED' }),
+      response({ id: 'shoe', status: 'ARCHIVED' }), response({ id: 'shoe', status: 'DRAFT' }),
+    ],
+  })
+  const chip = () => find(app, node => node.props['data-status'])?.props['data-status']
+  const clickStatus = async label => { button(app, label).props.onClick(); await settle(); app.render() }
+  const statusFilter = () => find(app, node => node.props['aria-label'] === 'فیلتر وضعیت انتشار محصولات')
+  const draftPreview = () => find(app, node => node.props.href === '/admin/products/shoe/preview')
+  assert.equal(chip(), 'DRAFT')
+  assert.equal(draftPreview().props.prefetch, false)
+  assert.equal(find(app, node => node.props.title === 'مشاهده در فروشگاه'), undefined)
+  assert.equal(find(app, node => node.props['aria-label']?.startsWith('انتخاب کفش پانیک')).props.disabled, true)
+  change(app, statusFilter(), 'PUBLISHED'); assert.equal(chip(), undefined)
+  change(app, statusFilter(), 'DRAFT'); assert.equal(chip(), 'DRAFT')
+  await clickStatus('انتشار')
+  const notice = find(app, node => node.props.className === 'productNotice')
+  assert.equal(notice.props['data-error'], true)
+  assert.match(text(find(app, node => node.props.role === 'alert')), /قیمت برای انتشار لازم است/)
+  find(app, node => node.props['aria-label'] === 'بستن اعلان').props.onClick()
+  app.render()
+  assert.equal(find(app, node => node.props.className === 'productNotice'), undefined)
+  assert.equal(chip(), 'DRAFT')
+  edit(app)
+  change(app, field(app, 'product-price'), '100000')
+  change(app, field(app, 'product-category'), category.id)
+  await save(app); app.render(); await settle(); app.render()
+  await clickStatus('انتشار'); assert.equal(chip(), undefined)
+  change(app, statusFilter(), ''); assert.equal(chip(), 'PUBLISHED')
+  assert.equal(draftPreview(), undefined)
+  await clickStatus('بایگانی'); assert.equal(chip(), 'ARCHIVED')
+  assert.match(app.confirmations[0], /بایگانی شود/)
+  await clickStatus('بازگرداندن به پیش‌نویس'); assert.equal(chip(), 'DRAFT')
+  assert.ok(draftPreview())
+  assert.deepEqual(app.requests.filter(request => request.method === 'PATCH').map(request => JSON.parse(request.body).status), ['PUBLISHED', 'PUBLISHED', 'ARCHIVED', 'DRAFT'])
+  app.unmount()
 })
 test('Inventory conflict blocks repeat saves until refresh, then preserves metadata and reloads dimensions and version', async () => {
   const fresh = product({ inventoryVersion: 9, sizes: [42], colors: ['قرمز'], stock: 6, variants: [{ id: 'new', size: 42, color: 'قرمز', stock: 6, isActive: true }] })

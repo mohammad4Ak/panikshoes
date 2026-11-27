@@ -9,7 +9,7 @@ const { spawnSync } = require('node:child_process')
 const { transformSync } = require('esbuild')
 const { PrismaClient } = require('@prisma/client')
 const target = new URL(process.env.DATABASE_URL || 'postgresql://invalid/invalid')
-if (target.hostname !== '192.168.1.104' || target.pathname !== '/shoes_shop') throw new Error('Checkout profile integration requires the authorized local shoes_shop database')
+if (target.hostname !== '192.168.1.105' || target.pathname !== '/shoes_shop') throw new Error('Checkout profile integration requires the authorized local shoes_shop database')
 const schema = `panik_checkout_profile_test_${randomBytes(8).toString('hex')}`
 if (!/^panik_checkout_profile_test_[a-f0-9]{16}$/.test(schema)) throw new Error('Unsafe isolated schema')
 const control = new PrismaClient()
@@ -87,7 +87,7 @@ async function main() {
     assert.equal(location.schema, schema, 'Unqualified account-lock SQL must resolve only inside the test schema')
     await db.user.create({ data: { id: 'buyer', email: 'buyer@checkout-test.invalid', name: 'آزمایش داخلی', password: '$disabled$fixture', phone: '09123456789', postalCode: '1234567890' } })
     await db.category.create({ data: { id: 'category', name: 'آزمایش', slug: 'fixture' } })
-    await db.product.create({ data: { id: 'shoe', code: 'TEST-SHOE', name: 'آزمایش', slug: 'fixture-shoe', description: 'Fixture only', price: 100, categoryId: 'category', sizes: [38], colors: ['مشکی'], images: [], stock: 5, inventoryConfigured: true,
+    await db.product.create({ data: { id: 'shoe', code: 'TEST-SHOE', name: 'آزمایش', slug: 'fixture-shoe', description: 'Fixture only', price: 100, status: 'PUBLISHED', categoryId: 'category', sizes: [38], colors: ['مشکی'], images: [], stock: 5, inventoryConfigured: true,
       variants: { create: { id: 'variant', size: 38, color: 'مشکی', stock: 5 } } } })
     await db.shippingMethod.create({ data: { id: 'post', name: 'پست آزمایشی', isActive: true } })
     await db.paymentMethod.upsert({ where: { id: 'bank_transfer' }, create: { id: 'bank_transfer', name: 'پرداخت آزمایشی', isActive: true, cardNumber: 'fixture-not-a-real-card', cardholderName: 'فقط آزمایش' }, update: { isActive: true, cardNumber: 'fixture-not-a-real-card', cardholderName: 'فقط آزمایش' } })

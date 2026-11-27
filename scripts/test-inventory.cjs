@@ -216,7 +216,7 @@ test('Dimension edits and aggregate inventory writes cannot bypass matrix valida
 })
 
 test('Public and admin catalog responses distinguish unallocated stock and variant availability',async()=>{
-  const db=memory({products:[{...product,inventoryConfigured:false}],variants:[]})
+  const db=memory({products:[{...product,status:'PUBLISHED',inventoryConfigured:false}],variants:[]})
   const anon=catalogApi(db,null),admin=catalogApi(db)
   const publicResponse=await anon.create.GET(new Request('http://localhost/api/products'))
   const exposed=await publicResponse.json();assert.equal(exposed[0].stock,0);assert.equal('legacyStock' in exposed[0],false)

@@ -4,6 +4,13 @@ class InventoryError extends Error {
   constructor(message, status = 409, code = 'STOCK_UNAVAILABLE', details = {}) { super(message); Object.assign(this, { status, code, details }) }
 }
 const inventoryKey = (productId, size, color) => JSON.stringify([productId, size, color])
+function assertProductPublished(product, item) {
+  if (product.status === 'DRAFT' || product.status === 'ARCHIVED') {
+    throw new InventoryError('یکی از مدل‌های انتخاب‌شده دیگر عرضه نمی‌شود.', 409, 'PRODUCT_UNAVAILABLE', {
+      outOfStockDetails: [{ productId: item.productId, name: 'محصول', size: item.size, color: item.color, availableQuantity: 0 }],
+    })
+  }
+}
 function totals(items) {
   const result = new Map()
   for (const item of items) result.set(item.productId, (result.get(item.productId) ?? 0) + item.quantity)
@@ -27,4 +34,4 @@ async function releaseInventory(tx, items) {
 async function recordOrderInventoryEvent(tx, items, type, context) {
   for (const item of items) await tx.stockMovement.create({ data: { productId: item.productId, type, quantity: item.quantity, orderId: context?.orderId, actorId: context?.actorId, note: context?.note } })
 }
-module.exports = { InventoryError, inventoryKey, reserveInventory, releaseInventory, recordOrderInventoryEvent }
+module.exports = { assertProductPublished, InventoryError, inventoryKey, reserveInventory, releaseInventory, recordOrderInventoryEvent }

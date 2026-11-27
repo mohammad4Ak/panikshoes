@@ -5,6 +5,7 @@ const { randomBytes } = require('node:crypto')
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm')
 const { transformSync } = require('esbuild')
 const { PrismaClient } = require('@prisma/client')
+const { retypeClonedEnums } = require('./helpers/cloned-postgres-enums.cjs')
 
 const target = new URL(process.env.DATABASE_URL || 'postgresql://invalid/invalid')
 if (target.hostname !== '192.168.1.104' || target.pathname !== '/shoes_shop' ||
@@ -67,6 +68,7 @@ async function main() {
     // LIKE includes the actual installed checks, defaults and unique indexes.
     // Foreign keys are intentionally not copied; the category string is isolated.
     await source.$executeRawUnsafe('CREATE TABLE ' + scope + '."Product" (LIKE "public"."Product" INCLUDING ALL)')
+    await retypeClonedEnums(source, schema)
     const indexes = await source.$queryRaw`SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = ${schema} AND tablename = 'Product'`
     const caseIndex = indexes.find(index => /\bUNIQUE\b/i.test(index.indexdef) && /\bupper\s*\(/i.test(index.indexdef))
     const exactIndex = indexes.find(index => /\bUNIQUE\b/i.test(index.indexdef) && /\(\s*"?code"?\s*\)/i.test(index.indexdef))

@@ -140,6 +140,16 @@ test('Quote checks the exact selected combination and aggregates duplicate varia
   assert.equal((await (await h.route.POST(request(body()))).json()).code,'INVENTORY_NOT_CONFIGURED')
 })
 
+test('Draft and archived products with stock cannot be quoted', async () => {
+  for (const status of ['DRAFT', 'ARCHIVED']) {
+    const h = harness({ products: [{ ...product, status }] })
+    const response = await h.route.POST(request(body({ couponCode: null })))
+    assert.equal(response.status, 409)
+    assert.equal((await response.json()).code, 'PRODUCT_UNAVAILABLE')
+    assert.equal(h.metrics().writes, 0)
+  }
+})
+
 test('An owned committed checkout remains recoverable before rechecking its now-exhausted coupon', async () => {
   const key = '5f2727c3-580a-4d74-bb95-e0acbd6cb848'
   const h = harness({ coupon: { usedCount: 5 }, userUses: 1, existingOrder: { id: 'owned-order' } })

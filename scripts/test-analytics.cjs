@@ -64,7 +64,11 @@ function databaseFixture() {
           async create({ data }) { pending.push(data); return data },
         },
         product: {
-          async findUnique({ where }) { calls.push({ operation: 'product', slug: where.slug }); return products.get(where.slug) ?? null },
+          async findUnique({ where }) {
+            calls.push({ operation: 'product', slug: where.slug })
+            const product = products.get(where.slug)
+            return product && (product.status ?? 'PUBLISHED') === where.status ? product : null
+          },
           async update({ where, data }) {
             if (failIncrement) throw new Error('private database failure')
             assert.equal(data.viewCount.increment, 1)
@@ -132,6 +136,17 @@ test('A genuine product visit resolves the current product server-side and incre
   assert.equal(fixture.products.get('panik-498').viewCount, 1)
   assert.equal(await record(fixture.database, input), false)
   assert.equal(fixture.products.get('panik-498').viewCount, 1)
+})
+
+test('Visits to unpublished product URLs cannot increment product views', async () => {
+  const fixture = databaseFixture()
+  const product = fixture.products.get('panik-498')
+  for (const status of ['DRAFT', 'ARCHIVED']) {
+    product.status = status
+    assert.equal(await record(fixture.database, event()), false)
+  }
+  assert.equal(product.viewCount, 0)
+  assert.equal(fixture.rows.length, 0)
 })
 
 test('Parallel refreshes on separate server transactions deduplicate under the visitor/path lock', async () => {

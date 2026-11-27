@@ -49,6 +49,7 @@ const catalog = load('src/lib/catalog-input.ts')
 const input = extra => ({ code: 'NEW-00622', name: 'پانیک', price: 100, categoryId: 'cat', sizes: [38], colors: ['مشکی'], variants: [{ size: 38, color: 'مشکی', stock: 2 }], ...extra })
 const baseProduct = {
   id: 'shoe', code: '00622', name: 'کتانی زنانه پانیک مدل سلین ۶۲۲', slug: 'panik-622',
+  status: 'PUBLISHED',
   price: 100, description: 'قبلی', images: ['/shoe.png'], categoryId: 'cat', sizes: [38], colors: ['مشکی'],
   stock: 3, inventoryConfigured: true, inventoryVersion: 4,
 }
@@ -67,6 +68,11 @@ function database({ conflictTarget = ['code'] } = {}) {
       }
     }
     return {
+      async $queryRaw(strings, id) {
+        assert.match(strings.join(''), /FOR UPDATE/)
+        const product = await client.product.findUnique({ where: { id } })
+        return product ? [product] : []
+      },
       product: {
         ...client.product,
         create: async query => { await assertUnique(query.data.code); return client.product.create(query) },
@@ -133,6 +139,93 @@ test('Create saves the canonical code with initial inventory and ledger atomical
   assert.equal(state.variants.filter(row => row.productId === product.id).length, 1)
   const opening = state.stockMovements.find(row => row.productId === product.id)
   assert.equal(opening.type, 'OPENING'); assert.equal(opening.stockAfter, 2); assert.equal(opening.actorId, 'admin')
+})
+
+test('Creating a draft needs only a name and code, even if the client asks to publish', async () => {
+  const db = database(), api = load('src/app/api/products/route.ts', { prisma: db.prisma })
+  const response = await api.POST(request({ code: 'draft-1', name: 'مدل در حال آماده‌سازی', status: 'PUBLISHED' }))
+  assert.equal(response.status, 201)
+  const product = await response.json()
+  assert.equal(product.status, 'DRAFT')
+  assert.equal(product.price, null); assert.equal(product.categoryId, null)
+  assert.equal(product.inventoryConfigured, false); assert.deepEqual(product.images, [])
+  assert.equal(db.state().stockMovements.length, 0)
+})
+
+test('Draft updates can fill fields in stages and clear them without changing the publication status', async () => {
+  const db = database()
+  const api = load('src/app/api/products/[id]/route.ts', { prisma: db.prisma })
+  await db.prisma.product.update({ where: { id: 'shoe' }, data: {
+    status: 'DRAFT', price: null, categoryId: null, images: [], pricingVersion: 0, salePrice: null, saleStartsAt: null, saleEndsAt: null,
+  } })
+  const expectedPricing = { price: null, salePrice: null, saleStartsAt: null, saleEndsAt: null, pricingVersion: 0 }
+  const edited = await api.PUT(request({ status: 'PUBLISHED', price: 250, categoryId: 'cat', images: ['/photo.webp'], expectedPricing }), context())
+  assert.equal(edited.status, 200)
+  assert.equal((await edited.json()).status, 'DRAFT')
+  const cleared = await api.PUT(request({ price: null, categoryId: null, images: [], expectedPricing: { ...expectedPricing, price: 250, pricingVersion: 1 } }), context())
+  assert.equal(cleared.status, 200)
+  const product = await cleared.json()
+  assert.equal(product.status, 'DRAFT'); assert.equal(product.price, null); assert.equal(product.categoryId, null)
+  assert.deepEqual(product.images, [])
+})
+
+test('Product lifecycle writes verify scope, validate real publish inputs and preserve inventory and identity', async () => {
+  const db = database(), api = load('src/app/api/products/[id]/route.ts', { prisma: db.prisma })
+  const update = (status, origin = 'http://localhost') => new Request('http://localhost/api/products/shoe', {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json', Origin: origin }, body: JSON.stringify({ status }),
+  })
+  const before = db.state()
+  assert.equal((await load('src/app/api/products/[id]/route.ts', { prisma: db.prisma, session: null }).PATCH(update('ARCHIVED'), context())).status, 401)
+  assert.equal((await api.PATCH(update('ARCHIVED', 'https://external.invalid'), context())).status, 403)
+  assert.equal((await api.PATCH(update('DRAFT'), context())).status, 409)
+  assert.deepEqual(db.state(), before)
+  assert.equal((await api.PATCH(update('ARCHIVED'), context())).status, 200)
+  assert.equal((await api.PATCH(update('ARCHIVED'), context())).status, 200)
+  assert.equal((await api.PATCH(update('PUBLISHED'), context())).status, 409)
+  assert.equal((await api.PATCH(update('DRAFT'), context())).status, 200)
+  await db.prisma.product.update({ where: { id: 'shoe' }, data: { images: ['https://images.unsplash.com/photo-1560769629-975ec94e6a86?w=400'] } })
+  const invalid = await api.PATCH(update('PUBLISHED'), context())
+  assert.equal(invalid.status, 400); assert.match((await invalid.json()).error, /عکس/)
+  assert.equal(db.state().products[0].status, 'DRAFT')
+  await db.prisma.product.update({ where: { id: 'shoe' }, data: { images: baseProduct.images } })
+  assert.equal((await api.PATCH(update('PUBLISHED'), context())).status, 200)
+  assert.deepEqual(db.state(), before)
+})
+
+test('Draft details are private and archived public details expose only the notice fields', async () => {
+  const draft = { ...baseProduct, status: 'DRAFT', price: null, categoryId: null, images: [] }
+  const archived = { ...baseProduct, status: 'ARCHIVED' }
+  const published = { ...baseProduct }
+  const route = (product, session) => load('src/app/api/products/[id]/route.ts', { session, prisma: { product: {
+    findUnique: async ({ where }) => where.id === product.id ? product : null,
+    findFirst: async ({ where }) => where.slug === product.slug ? product : null,
+  } } })
+  const lookup = (api, value) => api.GET(new Request('http://localhost/api/products/' + value), context(value))
+  for (const key of [draft.id, draft.slug]) assert.equal((await lookup(route(draft, null), key)).status, 404)
+  assert.equal((await lookup(route(draft, { user: { role: 'ADMIN' } }), draft.id)).status, 404)
+  assert.equal((await lookup(route(draft, admin), draft.slug)).status, 404)
+  const privateDetails = await lookup(route(draft, admin), draft.id)
+  assert.equal(privateDetails.status, 200); assert.equal((await privateDetails.json()).effectivePrice, null)
+  for (const key of [archived.id, archived.slug]) {
+    const response = await lookup(route(archived, null), key)
+    assert.equal(response.status, 200)
+    assert.deepEqual(await response.json(), { status: 'ARCHIVED', id: archived.id, slug: archived.slug, name: archived.name, categoryId: archived.categoryId })
+  }
+  const response = await lookup(route(published, null), published.slug)
+  assert.equal(response.status, 200); assert.equal((await response.json()).price, baseProduct.price)
+})
+
+test('A public product listing returns published products while the admin sees all statuses', async () => {
+  const db = database()
+  const api = (session) => load('src/app/api/products/route.ts', { prisma: db.prisma, session })
+  await db.prisma.product.update({ where: { id: 'other' }, data: { status: 'ARCHIVED' } })
+  assert.equal((await api(admin).POST(request({ name: 'پیش‌نویس نمونه', code: 'DRAFT-002' }))).status, 201)
+  const lookup = new Request('http://localhost/api/products')
+  const publicList = await (await api(null).GET(lookup)).json()
+  assert.deepEqual(publicList.map(product => product.status), ['PUBLISHED'])
+  const privateList = await (await api(admin).GET(lookup)).json()
+  assert.deepEqual(privateList.map(product => product.status), ['PUBLISHED', 'ARCHIVED', 'DRAFT'])
+  assert.equal(privateList.find(product => product.status === 'DRAFT').effectivePrice, null)
 })
 
 for (const code of [undefined, '', null, 622, 'A B']) test('Create rejects invalid code before any inventory/product write: ' + JSON.stringify(code), async () => {

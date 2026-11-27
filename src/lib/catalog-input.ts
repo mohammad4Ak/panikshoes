@@ -3,7 +3,7 @@ import { productCodeField } from './product-code'
 
 const defaultImage = 'https://images.unsplash.com/photo-1560769629-975ec94e6a86?w=600&q=80'
 
-type ProductSale = { price?: number; salePrice?: number | null; saleStartsAt?: Date | null; saleEndsAt?: Date | null }
+type ProductSale = { price?: number | null; salePrice?: number | null; saleStartsAt?: Date | null; saleEndsAt?: Date | null }
 
 function saleDateField(value: unknown, label: string): Date | null {
   if (value === null || value === '') return null
@@ -22,7 +22,7 @@ export function productPricingSnapshot(value: unknown) {
   }
   const snapshot = value as Record<string, unknown>
   return {
-    price: integerField(snapshot.price, 'قیمت قبلی', 1),
+    price: snapshot.price === null ? null : integerField(snapshot.price, 'قیمت قبلی', 1),
     salePrice: snapshot.salePrice === null ? null : integerField(snapshot.salePrice, 'قیمت تخفیفی قبلی', 1),
     saleStartsAt: saleDateField(snapshot.saleStartsAt, 'شروع تخفیف قبلی'),
     saleEndsAt: saleDateField(snapshot.saleEndsAt, 'پایان تخفیف قبلی'),
@@ -36,8 +36,19 @@ export function validateProductSale(changes: ProductSale, existing: ProductSale 
     if (merged.saleStartsAt != null || merged.saleEndsAt != null) throw new ApiInputError('برای زمان‌بندی تخفیف، قیمت بعد از تخفیف را وارد کنید')
     return
   }
-  if (!Number.isSafeInteger(merged.salePrice) || merged.salePrice < 1 || merged.price === undefined || merged.salePrice >= merged.price) throw new ApiInputError('قیمت بعد از تخفیف باید بیشتر از صفر و کمتر از قیمت اصلی باشد')
+  if (!Number.isSafeInteger(merged.salePrice) || merged.salePrice < 1 || merged.price == null || merged.salePrice >= merged.price) throw new ApiInputError('قیمت بعد از تخفیف باید بیشتر از صفر و کمتر از قیمت اصلی باشد')
   if (merged.saleStartsAt && merged.saleEndsAt && merged.saleEndsAt.getTime() <= merged.saleStartsAt.getTime()) throw new ApiInputError('پایان تخفیف باید بعد از زمان شروع آن باشد')
+}
+
+export function validateProductPublication(product: ProductSale & { name: string; code: string; categoryId: string | null; images: string[] }) {
+  if (!product.name.trim() || !product.code.trim()) throw new ApiInputError('برای انتشار، نام و کد محصول را وارد کنید')
+  if (product.price == null || !Number.isSafeInteger(product.price) || product.price < 1) throw new ApiInputError('برای انتشار، قیمت محصول را وارد کنید')
+  if (!product.categoryId) throw new ApiInputError('برای انتشار، دسته‌بندی محصول را انتخاب کنید')
+  const placeholder = defaultImage.split('?')[0]
+  if (!product.images.some(image => image.trim() && image.split(/[?#]/)[0] !== placeholder)) {
+    throw new ApiInputError('برای انتشار، حداقل یک عکس از محصول اضافه کنید')
+  }
+  validateProductSale(product)
 }
 
 export function validateStockedSizes(stock: number, sizes: number[]) {
@@ -69,11 +80,11 @@ export function specificationsField(value: unknown): { name: string; value: stri
   })
 }
 
-export function productInput(body: Record<string, unknown>, creating = false) {
+export function productInput(body: Record<string, unknown>, creating = false, { draft = false } = {}) {
   const data: {
-    code?: string; name?: string; slug?: string; description?: string; price?: number;
+    code?: string; name?: string; slug?: string; description?: string; price?: number | null;
     salePrice?: number | null; saleStartsAt?: Date | null; saleEndsAt?: Date | null;
-    images?: string[]; categoryId?: string; sizes?: number[]; colors?: string[];
+    images?: string[]; categoryId?: string | null; sizes?: number[]; colors?: string[];
     stock?: number; featured?: boolean; specifications?: { name: string; value: string }[];
   } = {}
   if (creating || body.code !== undefined) data.code = productCodeField(body.code)
@@ -82,19 +93,23 @@ export function productInput(body: Record<string, unknown>, creating = false) {
   if (body.slug !== undefined && body.slug !== '') data.slug = textField(body.slug, 'شناسه محصول', 300)
   else if (creating) data.slug = `${Date.now()}-${data.name!.replace(/\s+/g, '-').slice(0, 30)}`
   if (creating || body.description !== undefined) data.description = optionalText(body.description ?? '', 'توضیحات', 20_000) ?? ''
-  if (creating || body.price !== undefined) data.price = integerField(body.price, 'قیمت', 1)
+  if (creating || body.price !== undefined) {
+    data.price = draft && (body.price == null || body.price === '') ? null : integerField(body.price, 'قیمت', 1)
+  }
   if (body.salePrice !== undefined) data.salePrice = body.salePrice === null || body.salePrice === '' ? null : integerField(body.salePrice, 'قیمت بعد از تخفیف', 1)
   if (body.saleStartsAt !== undefined) data.saleStartsAt = saleDateField(body.saleStartsAt, 'زمان شروع تخفیف')
   if (body.saleEndsAt !== undefined) data.saleEndsAt = saleDateField(body.saleEndsAt, 'زمان پایان تخفیف')
   // Clearing a sale also clears its schedule, including partial API updates.
   if (data.salePrice === null) { data.saleStartsAt = null; data.saleEndsAt = null }
-  if (creating || body.categoryId !== undefined) data.categoryId = textField(body.categoryId, 'دسته‌بندی', 200)
+  if (creating || body.categoryId !== undefined) {
+    data.categoryId = draft && (body.categoryId == null || body.categoryId === '') ? null : textField(body.categoryId, 'دسته‌بندی', 200)
+  }
   if (body.images !== undefined) {
-    if (!Array.isArray(body.images) || (!creating && body.images.length === 0) || body.images.length > 30) {
+    if (!Array.isArray(body.images) || (!draft && !creating && body.images.length === 0) || body.images.length > 30) {
       throw new ApiInputError('حداقل یک تصویر معتبر برای محصول لازم است')
     }
-    data.images = body.images.length ? body.images.map(imageField) : [defaultImage]
-  } else if (creating) data.images = [defaultImage]
+    data.images = draft || body.images.length ? body.images.map(imageField) : [defaultImage]
+  } else if (creating) data.images = draft ? [] : [defaultImage]
   if (body.sizes !== undefined) {
     if (!Array.isArray(body.sizes) || body.sizes.length > 100) throw new ApiInputError('سایزها نامعتبر هستند')
     data.sizes = [...new Set(body.sizes.map((size) => integerField(size, 'سایز', 1)))]

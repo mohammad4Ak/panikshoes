@@ -97,7 +97,7 @@ export async function recordPageView(database: {
       })) return false
       let productId: string | null = null
       if (visit.pathname.startsWith('/products/')) {
-        const product = await tx.product.findUnique({ where: { slug: decodeURIComponent(visit.pathname.slice('/products/'.length)) }, select: { id: true } })
+        const product = await tx.product.findUnique({ where: { slug: decodeURIComponent(visit.pathname.slice('/products/'.length)), status: 'PUBLISHED' }, select: { id: true } })
         if (!product) return false
         productId = product.id
       }

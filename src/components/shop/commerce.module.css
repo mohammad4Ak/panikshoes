@@ -1,4 +1,8 @@
 .page { max-width: 1440px; margin-inline: auto; padding: 26px 40px 64px; color: rgb(var(--theme-ink, 20 33 28)); }
+.page.previewPage { padding: 0 0 28px; }
+.previewNotice { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 14px; padding: 16px 20px; margin-bottom: 24px; border-radius: 20px; background: rgb(var(--theme-brand-soft, 237 243 233)); color: rgb(var(--theme-brand, 18 102 74)); }
+.previewNotice p { margin-top: 4px; font-size: 12px; color: rgb(var(--theme-muted, 105 116 110)); }
+.previewMissing { font-size: 13px; color: rgb(var(--theme-muted, 105 116 110)); }
 .breadcrumb { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 11px; color: rgb(var(--theme-muted, 105 116 110)); margin: 0 5px 23px; line-height: 1.9; }
 .breadcrumb a:hover { color: rgb(var(--theme-brand, 18 102 74)); }
 .breadcrumb > span:last-child { color: rgb(var(--theme-ink, 20 33 28)); }

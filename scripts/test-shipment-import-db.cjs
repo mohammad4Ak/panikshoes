@@ -5,6 +5,7 @@ const { randomBytes } = require('node:crypto')
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm')
 const { transformSync } = require('esbuild')
 const { PrismaClient } = require('@prisma/client')
+const { retypeClonedEnums } = require('./helpers/cloned-postgres-enums.cjs')
 const target = new URL(process.env.DATABASE_URL || 'postgresql://invalid/invalid')
 if (target.hostname !== '192.168.1.104' || target.pathname !== '/shoes_shop' || (target.searchParams.has('schema') && target.searchParams.get('schema') !== 'public')) throw new Error('Shipment integration requires the local development shoes_shop database and public source schema')
 const schema = 'test_shipments_' + randomBytes(8).toString('hex')
@@ -50,24 +51,7 @@ async function main() {
   try {
     await source.$executeRawUnsafe('CREATE SCHEMA ' + scope); created = true
     for (const table of ['User', 'Order', 'OrderItem', 'Invoice', 'Product', 'ProductVariant', 'StockMovement']) await source.$executeRawUnsafe('CREATE TABLE ' + scope + '."' + table + '" (LIKE "public"."' + table + '" INCLUDING ALL)')
-    const enums = await source.$queryRaw`SELECT t.typname AS name, e.enumlabel AS label FROM pg_type t JOIN pg_enum e ON e.enumtypid = t.oid JOIN pg_namespace n ON n.oid = t.typnamespace WHERE n.nspname = 'public' ORDER BY t.typname, e.enumsortorder`
-    for (const name of ['Role', 'OrderStatus', 'PaymentStatus', 'ShoeType', 'StockMovementType']) {
-      const labels = enums.filter(value => value.name === name).map(value => "'" + value.label.replace(/'/g, "''") + "'")
-      assert.ok(labels.length)
-      await source.$executeRawUnsafe('CREATE TYPE ' + scope + '."' + name + '" AS ENUM (' + labels.join(',') + ')')
-    }
-    const enumColumns = await source.$queryRaw`SELECT table_name, column_name, udt_name, column_default FROM information_schema.columns WHERE table_schema = ${schema} AND udt_name IN ('Role', 'OrderStatus', 'PaymentStatus', 'ShoeType', 'StockMovementType')`
-    for (const column of enumColumns) {
-      for (const value of [column.table_name, column.column_name, column.udt_name]) assert.match(value, /^[A-Za-z_][A-Za-z0-9_]*$/)
-      const table = scope + '."' + column.table_name + '"', name = '"' + column.column_name + '"', type = scope + '."' + column.udt_name + '"'
-      await source.$executeRawUnsafe('ALTER TABLE ' + table + ' ALTER COLUMN ' + name + ' DROP DEFAULT')
-      await source.$executeRawUnsafe('ALTER TABLE ' + table + ' ALTER COLUMN ' + name + ' TYPE ' + type + ' USING ' + name + '::text::' + type)
-      if (column.column_default) {
-        const label = /^'([^']+)'::/.exec(column.column_default)?.[1]
-        assert.ok(label && enums.some(value => value.name === column.udt_name && value.label === label))
-        await source.$executeRawUnsafe('ALTER TABLE ' + table + ' ALTER COLUMN ' + name + " SET DEFAULT '" + label.replace(/'/g, "''") + "'::" + type)
-      }
-    }
+    await retypeClonedEnums(source, schema)
     await isolated.user.create({ data: { id: actor.id, name: actor.name, email: 'shipment-tests@isolated.invalid', password: '$disabled$fixture', role: 'ADMIN' } })
     await isolated.product.create({ data: { id: 'shoe', code: 'ISOLATED-SHIPMENT', name: 'کفش آزمایش', slug: 'isolated-shipment-shoe', description: 'موقت', price: 1000, images: [], sizes: [38], colors: ['مشکی'], categoryId: 'isolated-unused-category', stock: 7, inventoryConfigured: true } })
     await isolated.productVariant.create({ data: { id: 'variant', productId: 'shoe', size: 38, color: 'مشکی', stock: 7 } })

@@ -74,6 +74,15 @@ test('Missing product and malformed body do not create a review', async () => {
  assert.equal((await route.POST(request({ rating: 5 }), ctx('missing'))).status, 404)
  assert.equal((await route.POST(new Request('http://localhost/api', { method: 'POST', body: '{' }), ctx('p1'))).status, 400)
 })
+test('Draft and archived products do not accept or expose public reviews', async () => {
+ for (const status of ['DRAFT', 'ARCHIVED']) {
+  const route = load(reviews, { prisma: { product: { findUnique: async ({ where }) =>
+   where.status === status ? { id: 'unavailable-product' } : null,
+  } } })
+  assert.equal((await route.GET(new Request('http://localhost/api'), ctx('unavailable'))).status, 404)
+  assert.equal((await route.POST(request({ rating: 5 }), ctx('unavailable'))).status, 404)
+ }
+})
 test('Public reviews only expose approved safe fields; buyer badge depends on paid fulfillment', async () => {
  let listQuery, groupedQuery, ownQuery
  const route = load(reviews, { prisma: db({ productReview: {

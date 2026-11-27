@@ -22,7 +22,7 @@ const plain = (value) => JSON.parse(JSON.stringify(value))
 const values = (overrides = {}) => ({ ...clone(contract.defaultSiteSettings), version: 1, ...overrides })
 const product = (id, overrides = {}) => ({
   id, name: 'کفش ' + id, slug: id, images: ['/uploads/' + id + '.png'], stock: 3, inventoryConfigured: true, sizes: [38, 39], price: 1900000,
-  category: { name: 'رسمی', slug: 'formal' }, createdAt: new Date('2026-10-01T00:00:00Z'), featured: false,
+  status: 'PUBLISHED', category: { name: 'رسمی', slug: 'formal' }, createdAt: new Date('2026-10-01T00:00:00Z'), featured: false,
   ...overrides,
 })
 
@@ -355,7 +355,8 @@ function homeHarness(rows, overrides = {}) {
         async findMany(args) { calls.push({ operation: 'findMany', ...args }); return orderedProducts(rows, args) },
         async findFirst(args) { calls.push({ operation: 'findFirst', ...args }); return orderedProducts(rows, args)[0] ?? null },
       },
-      category: { findMany: async () => [] }, shippingMethod: { findMany: async () => [] }, paymentMethod: { findMany: async () => [] },
+      category: { async findMany(args) { calls.push({ operation: 'categories', ...args }); return [] } },
+      shippingMethod: { findMany: async () => [] }, paymentMethod: { findMany: async () => [] },
     } },
     '@/lib/payments': { expireUnpaidOrders: async () => 0, methodAvailability: () => ({ available: true }) },
     '@/components/shop/HomeContent': { HomeBanner: 'HomeBanner', HomeSelectionGuide: 'HomeSelectionGuide', HomePurchaseInfo: 'HomePurchaseInfo' },
@@ -385,6 +386,21 @@ test('The real homepage queries explicit products without restricting category o
   assert.deepEqual(plain(selectedQuery.where.id.in), ['sold-out', 'shoe-a'])
   assert.equal(selectedQuery.where.stock, undefined)
   assert.equal(selectedQuery.where.category, undefined)
+})
+
+test('Homepage shows only published products in cards, featured selections and category previews', async () => {
+  const fixture = homeHarness([
+    product('live'),
+    product('draft', { status: 'DRAFT', createdAt: new Date('2026-10-12T00:00:00Z') }),
+    product('archived', { status: 'ARCHIVED', createdAt: new Date('2026-10-13T00:00:00Z') }),
+  ], { homeHeroProductIds: ['draft', 'archived', 'live'] })
+  const tree = await fixture.render()
+  assert.deepEqual(plain(carousel(tree).props.products.map(entry => entry.id)), ['live'])
+  const productLinks = treeNodes(tree).map(node => node.props.href).filter(href => href?.startsWith('/products/'))
+  assert.deepEqual(plain(productLinks), ['/products/live'])
+  const categoryQuery = fixture.calls.find(call => call.operation === 'categories')
+  assert.equal(categoryQuery.include._count.select.products.where.status, 'PUBLISHED')
+  assert.equal(categoryQuery.include.products.where.status, 'PUBLISHED')
 })
 
 test('Automatic homepage mode keeps one featured sneaker and ignores unavailable stock', async () => {

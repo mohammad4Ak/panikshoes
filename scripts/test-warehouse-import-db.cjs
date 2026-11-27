@@ -6,6 +6,7 @@ const { randomBytes } = require('node:crypto')
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm')
 const { transformSync } = require('esbuild')
 const { PrismaClient } = require('@prisma/client')
+const { retypeClonedEnums } = require('./helpers/cloned-postgres-enums.cjs')
 
 const target = new URL(process.env.DATABASE_URL || 'postgresql://invalid/invalid')
 if (target.hostname !== '192.168.1.105' || target.pathname !== '/shoes_shop'
@@ -108,26 +109,7 @@ async function setup() {
   for (const table of ['User', 'Order', 'OrderItem', 'Product', 'ProductVariant', 'StockMovement']) {
     await source.$executeRawUnsafe('CREATE TABLE ' + scope + '.' + identifier(table) + ' (LIKE "public".' + identifier(table) + ' INCLUDING ALL)')
   }
-  // LIKE preserves real checks/indexes, but initially references public enums.
-  // Clone and retype those columns so raw SQL and Prisma both use this schema.
-  const enums = await source.$queryRaw`SELECT t.typname AS name, e.enumlabel AS label FROM pg_type t JOIN pg_enum e ON e.enumtypid = t.oid JOIN pg_namespace n ON n.oid = t.typnamespace WHERE n.nspname = 'public' ORDER BY t.typname, e.enumsortorder`
-  const names = ['Role', 'OrderStatus', 'PaymentStatus', 'ShoeType', 'StockMovementType']
-  for (const name of names) {
-    const labels = enums.filter(value => value.name === name).map(value => "'" + value.label.replace(/'/g, "''") + "'")
-    assert.ok(labels.length)
-    await source.$executeRawUnsafe('CREATE TYPE ' + scope + '.' + identifier(name) + ' AS ENUM (' + labels.join(',') + ')')
-  }
-  const columns = await source.$queryRaw`SELECT table_name, column_name, udt_name, column_default FROM information_schema.columns WHERE table_schema = ${schema} AND udt_name IN ('Role', 'OrderStatus', 'PaymentStatus', 'ShoeType', 'StockMovementType')`
-  for (const column of columns) {
-    const table = scope + '.' + identifier(column.table_name), name = identifier(column.column_name), type = scope + '.' + identifier(column.udt_name)
-    await source.$executeRawUnsafe('ALTER TABLE ' + table + ' ALTER COLUMN ' + name + ' DROP DEFAULT')
-    await source.$executeRawUnsafe('ALTER TABLE ' + table + ' ALTER COLUMN ' + name + ' TYPE ' + type + ' USING ' + name + '::text::' + type)
-    if (column.column_default) {
-      const label = /^'([^']+)'::/.exec(column.column_default)?.[1]
-      assert.ok(label && enums.some(value => value.name === column.udt_name && value.label === label))
-      await source.$executeRawUnsafe('ALTER TABLE ' + table + ' ALTER COLUMN ' + name + " SET DEFAULT '" + label.replace(/'/g, "''") + "'::" + type)
-    }
-  }
+  await retypeClonedEnums(source, schema)
   assert.deepEqual(await isolated.$queryRaw`SELECT current_schema() AS name`, [{ name: schema }])
   await isolated.user.create({ data: { id: actor.id, email: 'warehouse-import@isolated.invalid', name: actor.name, password: '$disabled$fixture', role: 'ADMIN' } })
 }

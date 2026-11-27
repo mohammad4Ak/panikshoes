@@ -3,7 +3,7 @@ export interface HomeHeroProduct {
   slug: string
   name: string
   images: string[]
-  category?: { name: string }
+  category?: { name: string } | null
 }
 
 export interface HomeHeroSlide {

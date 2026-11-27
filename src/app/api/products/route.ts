@@ -12,12 +12,14 @@ import { isProductCodeConflict, normalizeProductCode } from '@/lib/product-code'
 
 export async function GET(request: Request) {
   const session = await auth()
+  const admin = Boolean(session?.user?.id && session.user.role === 'ADMIN')
   await expireUnpaidOrders()
   const { searchParams } = new URL(request.url)
   const q = searchParams.get('q')?.trim()
   const categoryId = searchParams.get('categoryId')?.trim()
   const products = await prisma.product.findMany({
     where: {
+      ...(!admin && { status: 'PUBLISHED' }),
       ...(q && { OR: [
         { code: { contains: normalizeProductCode(q).replace(/[\\%_]/g, '\\$&'), mode: 'insensitive' } },
         { name: { contains: q, mode: 'insensitive' } },
@@ -29,7 +31,11 @@ export async function GET(request: Request) {
     include: { category: true, variants: true }, orderBy: { createdAt: 'desc' },
   })
   const now = new Date()
-  return NextResponse.json((await withProductRatings(products)).map(product => ({ ...productInventory(product, session?.user?.role === 'ADMIN'), ...productPricing(product, now) })), { headers: { 'Cache-Control': 'private, no-store', Vary: 'Cookie' } })
+  return NextResponse.json((await withProductRatings(products)).map(product => ({
+    ...productInventory(product, admin),
+    ...(product.price === null ? { originalPrice: null, effectivePrice: null, discountAmount: 0, discountPercent: 0, isDiscounted: false }
+      : productPricing({ ...product, price: product.price }, now)),
+  })), { headers: { 'Cache-Control': 'private, no-store', Vary: 'Cookie' } })
 }
 
 export async function POST(request: Request) {
@@ -39,20 +45,23 @@ export async function POST(request: Request) {
   }
   try {
     const body = await readJsonObject(request)
-    const data = productInput(body, true)
+    const data = productInput(body, true, { draft: true })
     if (body.stock !== undefined) throw new ApiInputError('موجودی را برای هر رنگ و سایز در جدول موجودی وارد کنید')
     const dimensions = { sizes: data.sizes ?? [], colors: data.colors ?? [] }
-    const rows = parseInventoryRows(body.variants, dimensions.sizes, dimensions.colors)
-    const category = await prisma.category.findUnique({ where: { id: data.categoryId } })
-    if (!category) throw new ApiInputError('دسته بندی نامعتبر است')
+    const rows = body.variants === undefined ? null : parseInventoryRows(body.variants, dimensions.sizes, dimensions.colors)
+    if (data.categoryId) {
+      const category = await prisma.category.findUnique({ where: { id: data.categoryId } })
+      if (!category) throw new ApiInputError('دسته بندی نامعتبر است')
+    }
     const product = await prisma.$transaction(async tx => {
       const created = await tx.product.create({
         data: {
           ...data, name: data.name!, slug: data.slug!, description: data.description!,
-          price: data.price!, images: data.images!, categoryId: category.id,
+          images: data.images!, status: 'DRAFT',
         },
         include: { category: true, variants: true },
       })
+      if (!rows) return created
       await configureInventory(tx, created.id, rows, 0, dimensions, { actorId: session.user.id, actorName: session.user.name || undefined, note: 'ثبت موجودی اولیه هنگام ایجاد محصول' })
       return tx.product.findUniqueOrThrow({ where: { id: created.id }, include: { category: true, variants: true } })
     })

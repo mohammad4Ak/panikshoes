@@ -10,7 +10,8 @@ export function reviewInput(body: Record<string, unknown>) {
 }
 
 export async function findReviewProduct(idOrSlug: string) {
-  return (await prisma.product.findUnique({ where: { id: idOrSlug }, select: { id: true } })) ?? prisma.product.findUnique({ where: { slug: idOrSlug }, select: { id: true } })
+  return (await prisma.product.findUnique({ where: { id: idOrSlug, status: 'PUBLISHED' }, select: { id: true } })) ??
+    prisma.product.findUnique({ where: { slug: idOrSlug, status: 'PUBLISHED' }, select: { id: true } })
 }
 
 export function reviewPage(search: URLSearchParams) {

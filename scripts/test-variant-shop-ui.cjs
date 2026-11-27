@@ -46,6 +46,7 @@ function mount(kind = 'detail', data = product, items = []) {
     'lucide-react': new Proxy({}, { get: (_, key) => key }), '@/components/ui/BrandIcons': { SneakerIcon: 'SneakerIcon' },
     '@/lib/cart': { useCart: selector => selector ? selector(cart) : cart }, '@/lib/utils': { formatPrice: String }, '@/lib/toast': { toast() {} }, '@/lib/pricing': pricing.exports,
     './ProductReviews': { __esModule: true, default: 'ProductReviews' },
+    './ProductCard': { __esModule: true, default: 'ProductCard' },
   }
   const compiled = { exports: {} }
   const file = kind === 'cart' ? 'src/app/(shop)/cart/page.tsx' : `src/components/shop/${kind === 'card' ? 'ProductCard' : 'ProductDetail'}.tsx`
@@ -121,4 +122,16 @@ test('Legacy and unavailable cart variants remain visible for removal and cannot
     assert.equal(app.cart.items.length, 1)
     app.unmount()
   }
+})
+
+test('An archived product notice blocks just that cart line and leaves it removable', async () => {
+  const app = mount('cart', { id: product.id, name: product.name, slug: product.slug, status: 'ARCHIVED' }, [line(38, 'آبی')])
+  await settle(app)
+  assert.match(text(app.tree), /این مدل دیگر برای خرید در دسترس نیست/)
+  assert.doesNotMatch(text(app.tree), /موجودی رنگ و سایزها دریافت نشد/)
+  assert.ok(!find(app, node => node.type === 'Link' && node.props.href === '/checkout'))
+  find(app, node => node.props['aria-label'] === 'حذف ' + product.name).props.onClick()
+  app.render()
+  assert.equal(app.cart.items.length, 0)
+  app.unmount()
 })

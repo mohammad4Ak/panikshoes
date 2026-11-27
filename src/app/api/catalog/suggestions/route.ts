@@ -26,7 +26,7 @@ export async function GET(request: Request) {
              NULLIF(btrim(p."images"[1]), '') AS "image", c."name" AS "categoryName"
       FROM "Product" p
       JOIN "Category" c ON c."id" = p."categoryId"
-      WHERE ${catalogSearchCondition(query)}
+      WHERE p."status" = 'PUBLISHED' AND ${catalogSearchCondition(query)}
       ORDER BY p."createdAt" DESC, p."id" ASC
       LIMIT 6
     `

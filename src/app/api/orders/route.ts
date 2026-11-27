@@ -9,7 +9,7 @@ import { PAYMENT_WINDOW_MS } from '@/lib/payment-contract'
 import { isSameOriginRequest } from '@/lib/request-origin'
 import { allocateDiscount, productPricing } from '@/lib/pricing'
 import { CouponError, normalizeCouponCode, quoteCoupon, reserveCoupon } from '@/lib/coupons'
-import { InventoryError, inventoryKey, reserveInventory } from '@/lib/inventory'
+import { assertProductPublished, InventoryError, inventoryKey, reserveInventory } from '@/lib/inventory'
 import { CheckoutProfileError, readCheckoutProfile, requireCheckoutProfile } from '@/lib/checkout-profile'
 import { isValidCustomerPhone, isValidPostalCode, normalizePhone, normalizePostalCode } from '@/lib/customer-contact'
 
@@ -191,6 +191,7 @@ export async function POST(request: Request) {
     const failureDetails: { productId: string; name: string; availableQuantity: number }[] = []
     for (const [productId, quantity] of requestedQuantities) {
       const product = await prisma.product.findUnique({ where: { id: productId } })
+      if (product) assertProductPublished(product, items.find(item => item.productId === productId)!)
       if (!product || product.stock < quantity) {
         failures.push(productId)
         failureNames.push(product?.name ?? 'محصول')
@@ -223,7 +224,7 @@ export async function POST(request: Request) {
       let itemCount = 0
       const now = new Date()
       const orderItemsData = []
-      const products = new Map<string, Product>()
+      const products = new Map<string, Product & { price: number }>()
       const expectedPricingVersions = new Map<string, number>()
       for (const item of items) {
         // Ignore client prices and calculate both shipping and totals from database prices.
@@ -233,8 +234,10 @@ export async function POST(request: Request) {
           if (!stored) throw new OrderError('متأسفیم، یکی از محصولات سبد دیگر در دسترس نیست.', {
             status: 409, code: 'STOCK_UNAVAILABLE', outOfStock: [item.productId],
           })
-          product = stored
-          products.set(item.productId, stored)
+          assertProductPublished(stored, item)
+          if (!validMoney(stored.price)) throw new OrderError('قیمت یکی از محصولات معتبر نیست')
+          product = { ...stored, price: stored.price }
+          products.set(item.productId, product)
           if (typeof stored.pricingVersion === 'number') expectedPricingVersions.set(item.productId, stored.pricingVersion)
         }
         if (!product.sizes.includes(item.size) ||
@@ -244,7 +247,6 @@ export async function POST(request: Request) {
             invalidVariants: [{ productId: item.productId, size: item.size, color: item.color }],
           })
         }
-        if (!validMoney(product.price)) throw new OrderError('قیمت یکی از محصولات معتبر نیست')
         const pricing = productPricing(product, now)
         subtotal += pricing.effectivePrice * item.quantity
         grossSubtotal += pricing.originalPrice * item.quantity
@@ -279,7 +281,7 @@ export async function POST(request: Request) {
       orderItemsData.forEach((item, index) => { item.couponDiscount = allocated[index] })
 
       const orderId = randomUUID()
-      const reservedVariants = await reserveInventory(tx, items, { expectedPricingVersions, context: {
+      const reservedVariants = await reserveInventory(tx, items, { expectedPricingVersions, requirePublished: true, context: {
         orderId, actorId: session.user.id, actorName: session.user.name || undefined, note: 'رزرو موجودی هنگام ثبت سفارش',
       } })
       const reservedItems = orderItemsData.map(item => ({ ...item, variantId: reservedVariants.get(inventoryKey(item.productId, item.size, item.color))! }))

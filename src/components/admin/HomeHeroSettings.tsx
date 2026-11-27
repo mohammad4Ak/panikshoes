@@ -6,7 +6,7 @@ import { ArrowDown, ArrowUp, ImageIcon, RefreshCw, Search, X } from 'lucide-reac
 import { homeHeroLimits } from '@/lib/site-settings-contract'
 import styles from './home-hero-settings.module.css'
 
-type HeroProduct = { id: string; name: string; stock: number; images: string[]; category?: { name: string } }
+type HeroProduct = { id: string; name: string; stock: number; images: string[]; status?: 'DRAFT' | 'PUBLISHED' | 'ARCHIVED'; category?: { name: string } | null }
 type Props = {
   productIds: string[]
   intervalSeconds: number
@@ -17,7 +17,13 @@ type Props = {
 }
 const number = (value: number) => new Intl.NumberFormat('fa-IR').format(value)
 const hasPhoto = (product: HeroProduct) => !!product.images[0]?.trim()
-const availability = (product: HeroProduct) => !hasPhoto(product) ? 'بدون عکس؛ برای نمایش، تصویر محصول را اضافه کن.' : product.stock <= 0 ? 'ناموجود · قابل نمایش برای معرفی' : 'موجود · آمادهٔ نمایش'
+const isPublished = (product: HeroProduct) => product.status === undefined || product.status === 'PUBLISHED'
+const availability = (product: HeroProduct) => {
+  if (product.status === 'ARCHIVED') return 'بایگانی‌شده · پنهان از صفحهٔ اول'
+  if (product.status === 'DRAFT') return 'پیش‌نویس · پنهان از صفحهٔ اول'
+  if (!hasPhoto(product)) return 'بدون عکس؛ برای نمایش، تصویر محصول را اضافه کن.'
+  return product.stock <= 0 ? 'ناموجود · قابل نمایش برای معرفی' : 'موجود · آمادهٔ نمایش'
+}
 
 export default function HomeHeroSettings({ productIds, intervalSeconds, onProductIdsChange, onIntervalChange, disabled, active }: Props) {
   const [products, setProducts] = useState<HeroProduct[]>([])
@@ -51,11 +57,12 @@ export default function HomeHeroSettings({ productIds, intervalSeconds, onProduc
   }, [active, reload])
 
   const search = query.trim().toLocaleLowerCase('fa-IR')
-  const filtered = products.filter(product => [product.name, product.category?.name ?? ''].some(value => value.toLocaleLowerCase('fa-IR').includes(search)))
+  const filtered = products.filter(product => (isPublished(product) || productIds.includes(product.id)) &&
+    [product.name, product.category?.name ?? ''].some(value => value.toLocaleLowerCase('fa-IR').includes(search)))
   const selectProduct = (product: HeroProduct, checked: boolean) => {
     if (disabled) return
     if (!checked) return onProductIdsChange(productIds.filter(id => id !== product.id))
-    if (!hasPhoto(product) || productIds.length >= homeHeroLimits.maxProducts || productIds.includes(product.id)) return
+    if (!isPublished(product) || !hasPhoto(product) || productIds.length >= homeHeroLimits.maxProducts || productIds.includes(product.id)) return
     onProductIdsChange([...productIds, product.id])
   }
   const move = (index: number, offset: number) => {
@@ -77,9 +84,9 @@ export default function HomeHeroSettings({ productIds, intervalSeconds, onProduc
         {loading ? <p className={styles.feedback} role="status">در حال دریافت محصولات…</p> : error ? <div className={styles.failure} role="alert"><p>{error}</p><button type="button" disabled={disabled} onClick={() => setReload(value => value + 1)}><RefreshCw size={14} aria-hidden="true" />تلاش دوباره</button></div> : <div className={styles.choices} role="group" aria-label="محصولات قابل انتخاب">
           {filtered.map(product => { const checked = productIds.includes(product.id); return <label key={product.id} className={styles.choice} data-selected={checked}>
             <input type="checkbox" aria-label={'انتخاب ' + product.name + ' برای بخش اصلی'} checked={checked} disabled={disabled || (!checked && (productIds.length >= homeHeroLimits.maxProducts || !hasPhoto(product)))} onChange={event => selectProduct(product, event.target.checked)} />
-            {thumbnail(product)}<span className={styles.copy}><strong>{product.name}</strong><small>{product.category?.name}</small><span data-unavailable={product.stock <= 0 || !hasPhoto(product)}>{availability(product)}</span></span>
+            {thumbnail(product)}<span className={styles.copy}><strong>{product.name}</strong><small>{product.category?.name}</small><span data-unavailable={!isPublished(product) || product.stock <= 0 || !hasPhoto(product)}>{availability(product)}</span></span>
           </label> })}
-          {filtered.length === 0 && <p className={styles.feedback}>{query ? 'محصولی با این جستجو پیدا نشد.' : 'هنوز محصولی ثبت نشده است.'}</p>}
+          {filtered.length === 0 && <p className={styles.feedback}>{query ? 'محصولی با این جستجو پیدا نشد.' : 'هنوز محصول منتشرشده‌ای برای انتخاب وجود ندارد.'}</p>}
         </div>}
         <p className={styles.hint}>محصول ناموجود هم قابل نمایش است؛ نمایش آن امکان خرید را فعال نمی‌کند و موجودی را تغییر نمی‌دهد. برای انتخاب هر محصول، حداقل یک عکس لازم است.</p>
       </div>
@@ -88,12 +95,12 @@ export default function HomeHeroSettings({ productIds, intervalSeconds, onProduc
         <div id="settings-homeHeroProductIds" tabIndex={-1} aria-label="ترتیب محصولات بخش اصلی">
           {productIds.length === 0 ? <div className={styles.automatic}><ImageIcon size={26} aria-hidden="true" /><strong>انتخاب خودکار فروشگاه</strong><p>تا وقتی محصولی انتخاب نکنی، تصویر بخش اصلی مثل قبل به‌صورت خودکار از مدل‌های موجود انتخاب می‌شود.</p></div> : <ol className={styles.selectedList}>
             {productIds.map((id, index) => { const product = products.find(item => item.id === id); return <li key={id}>
-              <span className={styles.position}>{number(index + 1)}</span>{thumbnail(product)}<span className={styles.copy}><strong>{product?.name ?? (hasLoaded ? 'محصول حذف‌شده' : 'در حال دریافت اطلاعات محصول…')}</strong><span data-unavailable={!product || product.stock <= 0 || !hasPhoto(product)}>{product ? availability(product) : hasLoaded ? 'برای ادامه، این مورد را از انتخاب‌ها حذف کن.' : error ? 'جزئیات محصول دریافت نشد؛ می‌توانی آن را حذف کنی.' : 'انتخاب ذخیره‌شده'}</span></span>
+              <span className={styles.position}>{number(index + 1)}</span>{thumbnail(product)}<span className={styles.copy}><strong>{product?.name ?? (hasLoaded ? 'محصول حذف‌شده' : 'در حال دریافت اطلاعات محصول…')}</strong><span data-unavailable={!product || !isPublished(product) || product.stock <= 0 || !hasPhoto(product)}>{product ? availability(product) : hasLoaded ? 'برای ادامه، این مورد را از انتخاب‌ها حذف کن.' : error ? 'جزئیات محصول دریافت نشد؛ می‌توانی آن را حذف کنی.' : 'انتخاب ذخیره‌شده'}</span></span>
               <div className={styles.actions}><button type="button" aria-label={'بالا بردن محصول ' + (index + 1)} disabled={disabled || index === 0} onClick={() => move(index, -1)}><ArrowUp size={15} aria-hidden="true" /></button><button type="button" aria-label={'پایین بردن محصول ' + (index + 1)} disabled={disabled || index === productIds.length - 1} onClick={() => move(index, 1)}><ArrowDown size={15} aria-hidden="true" /></button><button type="button" aria-label={'حذف محصول ' + (index + 1) + ' از بخش اصلی'} disabled={disabled} onClick={() => { if (!disabled) onProductIdsChange(productIds.filter(value => value !== id)) }}><X size={15} aria-hidden="true" /></button></div>
             </li> })}
           </ol>}
         </div>
-        <p className={styles.hint}>ردیف اول، اولین تصویر است. محصولات انتخاب‌شده و دارای عکس نمایش داده می‌شوند. تغییرات پس از ذخیرهٔ تنظیمات اعمال می‌شوند.</p>
+        <p className={styles.hint}>ردیف اول، اولین تصویر است. محصولات منتشرشدهٔ انتخاب‌شده و دارای عکس نمایش داده می‌شوند. تغییرات پس از ذخیرهٔ تنظیمات اعمال می‌شوند.</p>
       </div>
     </div>
   </div>

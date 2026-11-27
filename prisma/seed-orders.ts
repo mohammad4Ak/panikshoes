@@ -12,7 +12,8 @@ async function main() {
     throw new Error('کاربرهای پایه پیدا نشدند - اول seed اصلی را اجرا کنید')
   }
 
-  const products = await prisma.product.findMany({ take: 6 })
+  const candidates = await prisma.product.findMany({ where: { status: 'PUBLISHED' }, take: 6, select: { id: true, price: true } })
+  const products = candidates.filter((product): product is { id: string; price: number } => product.price !== null)
   if (products.length === 0) {
     throw new Error('محصولی پیدا نشد - اول seed اصلی را اجرا کنید')
   }

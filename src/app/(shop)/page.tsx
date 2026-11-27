@@ -25,18 +25,18 @@ export default async function HomePage() {
   await expireUnpaidOrders()
   const [products, heroProduct, categories, settings, shippingMethods, paymentCandidates] = await Promise.all([
     prisma.product.findMany({
-      where: { inventoryConfigured: true, stock: { gt: 0 } }, include: { category: true },
+      where: { status: 'PUBLISHED', inventoryConfigured: true, stock: { gt: 0 } }, include: { category: true },
       orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], take: 4,
     }),
     prisma.product.findFirst({
-      where: { inventoryConfigured: true, stock: { gt: 0 }, category: { slug: 'sneaker' }, NOT: { images: { isEmpty: true } } },
+      where: { status: 'PUBLISHED', inventoryConfigured: true, stock: { gt: 0 }, category: { slug: 'sneaker' }, NOT: { images: { isEmpty: true } } },
       include: { category: { select: { name: true } } },
       orderBy: [{ featured: 'desc' }, { createdAt: 'desc' }, { id: 'asc' }],
     }),
     prisma.category.findMany({
       include: {
-        _count: { select: { products: true } },
-        products: { select: { images: true }, orderBy: { createdAt: 'desc' }, take: 1 },
+        _count: { select: { products: { where: { status: 'PUBLISHED' } } } },
+        products: { where: { status: 'PUBLISHED' }, select: { images: true }, orderBy: { createdAt: 'desc' }, take: 1 },
       },
       orderBy: { createdAt: 'asc' },
     }),
@@ -58,7 +58,7 @@ export default async function HomePage() {
     return category ? `/products?cat=${encodeURIComponent(category.id)}` : '/products'
   }
   const selectedHeroProducts = settings.homeHeroProductIds.length ? await prisma.product.findMany({
-    where: { id: { in: settings.homeHeroProductIds } }, include: { category: { select: { name: true } } },
+    where: { status: 'PUBLISHED', id: { in: settings.homeHeroProductIds } }, include: { category: { select: { name: true } } },
   }) : []
   const heroSlides = resolveHomeHeroSlides(settings.homeHeroProductIds, selectedHeroProducts,
     heroProduct?.images[0]?.trim() ? heroProduct : products.find((product) => product.images[0]?.trim()), settings.storeName)
@@ -106,7 +106,8 @@ export default async function HomePage() {
           </div>
           {products.length ? <div className={styles.products}>
             {products.map((product, index) => {
-              const pricing = productPricing(product)
+              if (product.price === null || !product.category) return null
+              const pricing = productPricing({ ...product, price: product.price })
               return <Link key={product.id} href={productHref(product.slug)} className={styles.product} data-reveal data-reveal-delay={index % 4}>
               <div className={styles.productPhoto}>
                 {product.images[0] ? <Image src={product.images[0]} alt={product.name} fill sizes="(max-width: 700px) 50vw, 25vw" unoptimized={product.images[0].startsWith('http')} /> : <SneakerIcon className={styles.productPlaceholder} size={50} />}

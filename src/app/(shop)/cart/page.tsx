@@ -32,6 +32,7 @@ export default function CartPage() {
       const response = await fetch(`/api/products/${encodeURIComponent(id)}`, { cache: 'no-store', signal: controller.signal })
       if (response.status === 404) return null
       const product = await response.json()
+      if (response.ok && product?.id === id && (product.status === 'ARCHIVED' || product.status === 'DRAFT')) return null
       if (!response.ok || !product || product.id !== id || !Number.isSafeInteger(product.price)) throw new Error('دریافت موجودی انجام نشد. دوباره تلاش کن.')
       return product as CatalogStock
     })).then(products => {
@@ -78,6 +79,7 @@ export default function CartPage() {
       <div>
         <div className={styles.cartItems}>{items.map((item) => {
           const available = availableFor(item)
+          const unavailable = available !== null && !catalog.products.some(product => product.id === item.productId)
           return <article key={`${item.productId}-${item.size}-${item.color}`} className={styles.cartItem}>
           <Link href={`/products/${encodeURIComponent(item.productId)}`} className={styles.cartImage}>
             {item.image ? <Image src={item.image} alt={item.name} fill sizes="120px" unoptimized={item.image.startsWith('http')} /> : <span className={styles.placeholder}><SneakerIcon /></span>}
@@ -89,7 +91,8 @@ export default function CartPage() {
               {(item.originalPrice ?? item.price) > item.price && <del className={styles.originalPrice}>{formatPrice(item.originalPrice!)} تومان</del>}
               <div className={styles.price}>{formatPrice(item.price)} <small>تومان</small></div>
             </div>
-            {available !== null && item.quantity > available && <p className={styles.variantNotice} role="alert">{available === 0 ? 'این رنگ و سایز فعلاً موجود نیست؛ آن را حذف کن یا انتخاب دیگری داشته باش.' : `از این رنگ و سایز فقط ${formatPrice(available)} جفت موجود است.`}{available > 0 && <button type="button" onClick={() => updateQuantity(item.productId, item.size, item.color, available)}>تنظیم تعداد به موجودی</button>}</p>}
+            {unavailable ? <p className={styles.variantNotice} role="alert">این مدل دیگر برای خرید در دسترس نیست. با حذف آن می‌توانی خرید بقیهٔ اقلام را ادامه بدهی.</p>
+              : available !== null && item.quantity > available && <p className={styles.variantNotice} role="alert">{available === 0 ? 'این رنگ و سایز فعلاً موجود نیست؛ آن را حذف کن یا انتخاب دیگری داشته باش.' : `از این رنگ و سایز فقط ${formatPrice(available)} جفت موجود است.`}{available > 0 && <button type="button" onClick={() => updateQuantity(item.productId, item.size, item.color, available)}>تنظیم تعداد به موجودی</button>}</p>}
           </div>
           <div className={styles.cartActions}>
             <button onClick={() => removeItem(item.productId, item.size, item.color)} aria-label={`حذف ${item.name}`} className={styles.remove}><Trash2 size={17} /></button>

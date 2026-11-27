@@ -59,7 +59,8 @@ export async function POST(request: Request) {
       let grossSubtotal = 0, subtotal = 0, count = 0
       const productPrices = products.map((product) => {
         assertInventoryAvailable(product, requested.filter(item => item.productId === product.id))
-        const pricing = productPricing(product, now)
+        if (product.price === null) throw new CouponError('قیمت یکی از محصولات معتبر نیست', 409)
+        const pricing = productPricing({ ...product, price: product.price }, now)
         const quantity = quantities.get(product.id)!
         grossSubtotal += pricing.originalPrice * quantity
         subtotal += pricing.effectivePrice * quantity

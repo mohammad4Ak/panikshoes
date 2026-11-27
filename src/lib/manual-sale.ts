@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { Prisma, type PrismaClient } from '@prisma/client'
 import { ApiInputError, integerField, optionalText, textField } from './api-input'
 import { customerPhoneField, customerPostalCodeField } from './customer-contact-input'
-import { InventoryError, inventoryKey, recordOrderInventoryEvent, reserveInventory } from './inventory'
+import { assertProductPublished, InventoryError, inventoryKey, recordOrderInventoryEvent, reserveInventory } from './inventory'
 import { buildInvoiceSnapshot } from './invoice'
 import { toAsciiDigits } from './localized-input'
 import { productPricing } from './pricing'
@@ -76,7 +76,7 @@ export async function findManualSaleProducts(client: Pick<PrismaClient, '$queryR
   const pattern = `%${q.replace(/[\\%_]/g, '\\$&')}%`
   const matches = await client.$queryRaw<{ id: string }[]>(Prisma.sql`
     SELECT p."id" FROM "Product" p
-    WHERE p."inventoryConfigured" AND EXISTS (
+    WHERE p."status" = 'PUBLISHED' AND p."inventoryConfigured" AND EXISTS (
       SELECT 1 FROM "ProductVariant" v WHERE v."productId" = p."id" AND v."isActive"
     ) AND (
       translate(p."name", '۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩كي', '01234567890123456789کی') ILIKE ${pattern}
@@ -85,7 +85,7 @@ export async function findManualSaleProducts(client: Pick<PrismaClient, '$queryR
   `)
   if (!matches.length) return []
   const products = await client.product.findMany({
-    where: { id: { in: matches.map(row => row.id) }, inventoryConfigured: true },
+    where: { id: { in: matches.map(row => row.id) }, status: 'PUBLISHED', inventoryConfigured: true },
     select: {
       id: true, code: true, name: true, price: true, salePrice: true, saleStartsAt: true, saleEndsAt: true,
       variants: {
@@ -96,9 +96,9 @@ export async function findManualSaleProducts(client: Pick<PrismaClient, '$queryR
     orderBy: [{ name: 'asc' }, { id: 'asc' }],
   })
   const now = new Date()
-  return products.map(row => ({
-    id: row.id, code: row.code, name: row.name, price: productPricing(row, now).effectivePrice, variants: row.variants,
-  }))
+  return products.flatMap(row => row.price === null ? [] : [{
+    id: row.id, code: row.code, name: row.name, price: productPricing({ ...row, price: row.price }, now).effectivePrice, variants: row.variants,
+  }])
 }
 
 export async function recordManualSale(
@@ -132,7 +132,7 @@ export async function recordManualSale(
     return await client.$transaction(async tx => {
       const productIds = [...new Set(items.map(item => item.productId))]
       const products = await tx.product.findMany({
-        where: { id: { in: productIds } }, select: { id: true, name: true, price: true, pricingVersion: true },
+        where: { id: { in: productIds } }, select: { id: true, name: true, price: true, pricingVersion: true, status: true },
       })
       const byId = new Map(products.map(product => [product.id, product]))
       const priceVersions = new Map(products.map(product => [product.id, product.pricingVersion]))
@@ -141,6 +141,8 @@ export async function recordManualSale(
       const orderItems = items.map(({ unitPrice, ...item }) => {
         const product = byId.get(item.productId)
         if (!product) throw new InventoryError('یکی از کالاهای انتخاب‌شده دیگر در دسترس نیست.', 409, 'STOCK_UNAVAILABLE')
+        assertProductPublished(product, item)
+        if (product.price === null) throw new InventoryError('قیمت یکی از محصولات معتبر نیست.', 409, 'PRODUCT_UNAVAILABLE')
         // The administrator confirms the actual price charged. Keep the list
         // price for discounts without inventing a discount for a higher sale.
         const originalPrice = Math.max(product.price, unitPrice)
@@ -154,7 +156,7 @@ export async function recordManualSale(
       const id = randomUUID()
       const context = { orderId: id, actorId: actor.id, actorName: actor.name || undefined }
       // Uses the same locks and compare-and-decrement as online checkout.
-      const variants = await reserveInventory(tx, items, { expectedPricingVersions: priceVersions, context: { ...context, note: 'کسر موجودی هنگام ثبت فروش دستی' } })
+      const variants = await reserveInventory(tx, items, { expectedPricingVersions: priceVersions, requirePublished: true, context: { ...context, note: 'کسر موجودی هنگام ثبت فروش دستی' } })
       const reservedItems = orderItems.map(item => {
         const variantId = variants.get(inventoryKey(item.productId, item.size, item.color))
         if (!variantId) throw new InventoryError('ترکیب موجودی یافت نشد.', 409, 'INVENTORY_CONFLICT')

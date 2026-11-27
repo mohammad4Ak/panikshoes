@@ -153,7 +153,7 @@ async function main() {
     await prisma.product.upsert({
       where: { slug: product.slug },
       update: {},
-      create: product,
+      create: { ...product, status: 'PUBLISHED' },
     })
   }
 

@@ -36,9 +36,9 @@ const input = (overrides = {}) => ({
 })
 const plain = value => JSON.parse(JSON.stringify(value))
 
-function shop({ invoiceError } = {}) {
+function shop({ invoiceError, status = 'PUBLISHED' } = {}) {
   const warehouse = memoryInventory({
-    products: [{ id: 'shoe', name: 'کتانی پانیک', price: 3500000, pricingVersion: 0, inventoryConfigured: true, stock: 4 }],
+    products: [{ id: 'shoe', name: 'کتانی پانیک', status, price: 3500000, pricingVersion: 0, inventoryConfigured: true, stock: 4 }],
     variants: [
       { id: 'black', productId: 'shoe', size: 38, color: 'مشکی', stock: 1, damagedStock: 0, isActive: true },
       { id: 'cream', productId: 'shoe', size: 38, color: 'کرم', stock: 3, damagedStock: 0, isActive: true },
@@ -80,6 +80,19 @@ function shop({ invoiceError } = {}) {
     },
   }
 }
+
+test('Unpublished products reject new manual sales and reservations but allow existing orders to finish', async () => {
+  for (const status of ['DRAFT', 'ARCHIVED']) {
+    const store = shop({ status })
+    const before = store.warehouse.state()
+    await assert.rejects(recordManualSale(store.prisma, parseManualSale(input()), actor), error => error.code === 'PRODUCT_UNAVAILABLE')
+    await assert.rejects(store.warehouse.prisma.$transaction(tx => reserveInventory(tx, [item], { requirePublished: true })), error => error.code === 'PRODUCT_UNAVAILABLE')
+    assert.deepEqual(store.warehouse.state(), before)
+    assert.equal(store.sales().length, 0)
+    await store.warehouse.prisma.$transaction(tx => reserveInventory(tx, [item], { allowLegacy: true }))
+    assert.equal(store.warehouse.state().variants.find(variant => variant.id === 'black').stock, 0)
+  }
+})
 
 test('Guest pick-up is permitted, dispatch requires normalized recipient data, and duplicate lines are rejected', () => {
   const guest = parseManualSale(input())

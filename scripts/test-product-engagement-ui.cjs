@@ -76,12 +76,13 @@ function mount({ kind = 'reviews', props = {}, session = null, queue = [] } = {}
     '@/lib/cart': { useCart: (selector) => selector({ addItem: (item) => cart.push(item) }) },
     '@/lib/toast': { toast() {} },
     './ProductReviews': { __esModule: true, default: 'ProductReviews' },
+    './ProductCard': { __esModule: true, default: 'ProductCard' },
   }
   const files = { reviews: 'ProductReviews.tsx', form: 'ProductReviews.tsx', detail: 'ProductDetail.tsx', card: 'ProductCard.tsx' }
   let source = readFileSync(path.join(__dirname, '../src/components/shop', files[kind]), 'utf8')
   if (kind === 'form') source = source.replace('function ReviewForm(', 'export function ReviewForm(')
   const context = {
-    module: { exports: {} }, AbortController, Intl, Date, setTimeout, clearTimeout,
+    module: { exports: {} }, AbortController, Intl, Date, URLSearchParams, setTimeout, clearTimeout,
     fetch: async (url, options = {}) => {
       requests.push({ url, ...options })
       const value = queue.length ? queue.shift() : response(kind === 'detail' ? product : report())
@@ -109,6 +110,84 @@ const radio = (app, rating) => find(app, (node) => node.type === 'input' && node
 const submit = async (app) => { await form(app).props.onSubmit({ preventDefault() {} }); app.render() }
 const choose = (app, rating) => { radio(app, rating).props.onChange(); app.render() }
 const write = (app, value) => { find(app, (node) => node.type === 'textarea').props.onChange({ target: { value } }); app.render() }
+
+test('An archived detail offers alternatives in the same category with buying and reviews hidden', async () => {
+  const app = mount({ kind: 'detail', queue: [
+    response({ status: 'ARCHIVED', id: product.id, name: product.name, categoryId: 'cat-1' }),
+    response({ items: [{ ...product, id: 'replacement-1' }, { ...product, id: 'replacement-2' }, { ...product, id: 'replacement-3' }, { ...product, id: 'replacement-4' }] }),
+  ] })
+  await settle(); app.render()
+  assert.match(text(app.tree), /این مدل دیگر عرضه نمی‌شود/)
+  assert.ok(find(app, node => node.type === 'Link' && node.props.href === '/products?cat=cat-1'))
+  assert.equal(find(app, node => node.type === 'ProductReviews'), undefined)
+  assert.equal(find(app, node => node.type === 'button'), undefined)
+  await settle(); app.render()
+  assert.equal(app.requests[1].url, '/api/catalog/products?cat=cat-1&stock=1')
+  assert.deepEqual(nodes(app.tree).filter(node => node.type === 'ProductCard').map(node => node.props.product.id), ['replacement-1', 'replacement-2', 'replacement-3'])
+  assert.equal(app.cart.length, 0)
+  app.unmount()
+})
+
+test('A draft detail stays hidden even if an admin detail payload reaches the public view', async () => {
+  const app = mount({ kind: 'detail', queue: [response({ ...product, status: 'DRAFT' })] })
+  await settle(); app.render()
+  assert.match(text(app.tree), /این مدل رو پیدا نکردیم/)
+  assert.ok(!text(app.tree).includes(product.name))
+  assert.equal(app.requests.length, 1)
+  app.unmount()
+})
+
+test('A saved draft preview uses the storefront layout but never fetches, reviews, or buys the draft', async () => {
+  const draft = { ...product, status: 'DRAFT', price: null, category: null, images: [], inventoryConfigured: false, variants: [] }
+  const app = mount({ kind: 'detail', props: { slug: undefined, preview: { product: draft, now: Date.now() } } })
+  await settle(); app.render()
+  assert.match(text(app.tree), /پیش‌نمایش پیش‌نویس/)
+  assert.match(text(app.tree), /قیمت ثبت نشده/)
+  assert.match(text(app.tree), /بدون دسته‌بندی/)
+  assert.match(text(app.tree), /موجودی ثبت نشده/)
+  assert.ok(find(app, node => node.type === 'Link' && node.props.href === '/admin/products'))
+  assert.ok(!find(app, node => node.type === 'Link' && node.props.href === '/cart'))
+  assert.ok(!find(app, node => node.type === 'ProductReviews' || node.props.href === '#product-reviews'))
+  assert.ok(!text(app.tree).includes('افزودن به سبد خرید'))
+  assert.equal(app.requests.length, 0)
+  assert.equal(app.cart.length, 0)
+  app.unmount()
+})
+
+test('Draft preview checks the current admin session before looking up a private draft', async () => {
+  const source = readFileSync(path.join(__dirname, '../src/app/admin/products/[id]/preview/page.tsx'), 'utf8')
+  const compiled = { exports: {} }
+  const queries = []
+  let session = null
+  let draft = { ...product, saleStartsAt: new Date('2026-09-29T10:30:00Z'), specifications: [{ name: 'رویه', value: 'چرم' }, null] }
+  const dependencies = {
+    'react/jsx-runtime': { jsx: (type, props) => ({ type, props }) },
+    'next/navigation': { redirect: href => { throw new Error('redirect ' + href) }, notFound: () => { throw new Error('not found') } },
+    'next/server': { connection: async () => {} },
+    '@/components/shop/ProductDetail': { __esModule: true, default: 'ProductDetail' },
+    '@/lib/auth': { auth: async () => session },
+    '@/lib/prisma': { prisma: { product: { findFirst: async query => { queries.push(query); return draft } } } },
+  }
+  vm.runInNewContext(transformSync(source, { loader: 'tsx', jsx: 'automatic', format: 'cjs', target: 'es2022' }).code, {
+    module: compiled, Date, Error,
+    require(name) { assert.ok(name in dependencies, 'Unexpected dependency ' + name); return dependencies[name] },
+  })
+  const page = () => compiled.exports.default({ params: Promise.resolve({ id: product.id }) })
+  await assert.rejects(page(), /redirect \/login/)
+  session = { user: { id: 'user-one', role: 'USER' } }
+  await assert.rejects(page(), /redirect \//)
+  assert.equal(queries.length, 0)
+  session = { user: { id: 'admin-one', role: 'ADMIN' } }
+  const result = await page()
+  assert.equal(result.type, 'ProductDetail')
+  assert.equal(queries[0].where.id, product.id)
+  assert.equal(queries[0].where.status, 'DRAFT')
+  assert.equal(result.props.preview.product.saleStartsAt, '2026-09-29T10:30:00.000Z')
+  assert.equal(result.props.preview.product.specifications.length, 1)
+  assert.equal(compiled.exports.metadata.robots.index, false)
+  draft = null
+  await assert.rejects(page(), /not found/)
+})
 
 test('Guest sees approved reviews and the verified buyer badge, with a login prompt', async () => {
   const app = mount({ queue: [response(report({ reviews: [review], total: 1, summary: { average: 5, count: 1, distribution: [{ rating: 5, count: 1 }] } }))] })

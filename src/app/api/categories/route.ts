@@ -5,10 +5,12 @@ import { apiError, optionalText, readJsonObject, textField } from '@/lib/api-inp
 import { imageField } from '@/lib/catalog-input'
 
 export async function GET() {
+  const session = await auth()
+  const products = session?.user?.role === 'ADMIN' && session.user.id ? true : { where: { status: 'PUBLISHED' as const } }
   const categories = await prisma.category.findMany({
-    include: { _count: { select: { products: true } } }, orderBy: { createdAt: 'asc' },
+    include: { _count: { select: { products } } }, orderBy: { createdAt: 'asc' },
   })
-  return NextResponse.json(categories)
+  return NextResponse.json(categories, { headers: { 'Cache-Control': 'private, no-store', Vary: 'Cookie' } })
 }
 
 export async function POST(request: Request) {

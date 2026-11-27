@@ -131,7 +131,7 @@ async function main() {
   const admin = await db.user.create({ data: { email: 'admin@example.test', name: 'Test admin', role: 'ADMIN', password: 'not-a-login' } })
   const category = await db.category.create({ data: { name: 'Test', slug: 'test' } })
   const product = await db.product.create({ data: { name: 'Test shoe', slug: 'test-shoe', description: 'Test only', categoryId: category.id,
-    price: 100000, sizes: [42], colors: ['green'], images: [], stock: 20, inventoryConfigured: true,
+    price: 100000, status: 'PUBLISHED', sizes: [42], colors: ['green'], images: [], stock: 20, inventoryConfigured: true,
     variants: { create: { size: 42, color: 'green', stock: 20 } } } })
   const shipping = await db.shippingMethod.create({ data: { name: 'Test delivery', isActive: true, baseCost: 0 } })
   await db.paymentMethod.update({ where: { id: 'bank_transfer' }, data: { isActive: true, cardNumber: '6037990000000006', cardholderName: 'TEST ONLY' } })

@@ -401,6 +401,11 @@ export default function CheckoutPage() {
         const outOfStock: string[] = Array.isArray(data.outOfStock)
           ? data.outOfStock.filter((id: unknown): id is string => typeof id === 'string')
           : []
+        if (data.code === 'PRODUCT_UNAVAILABLE') {
+          setStockUnavailable(true)
+          setError(data.error || 'یکی از مدل‌های انتخاب‌شده دیگر عرضه نمی‌شود. سبد خرید را بازبینی کن.')
+          return
+        }
         if (data.code === 'STOCK_UNAVAILABLE' || outOfStock.length > 0) {
           const productNames = [...new Set(items.filter((item) => outOfStock.includes(item.productId)).map((item) => item.name))]
           const products = productNames.length ? `«${productNames.join('» و «')}»` : 'بعضی از محصولات انتخابی'
@@ -497,7 +502,7 @@ export default function CheckoutPage() {
             {appliedCoupon && <div className={couponStyles.applied}><span dir="ltr">{appliedCoupon}</span><span>{quoteReady && quote.couponCode ? 'اعمال شد' : quoteError ? 'اعمال نشده' : 'در حال بررسی…'}</span><button type="button" disabled={loading} onClick={removeCoupon}>حذف کد</button></div>}
           </section>
           {quoteBusy && <p className={couponStyles.state} role="status">در حال محاسبهٔ مبلغ نهایی…</p>}
-          {quoteError && <div className={couponStyles.quoteError} role="alert"><p>{quoteError}</p><button type="button" disabled={loading} onClick={() => { setQuoteState(previous => ({ ...previous, quote: null, error: '', loading: true })); setQuoteReload(previous => previous + 1) }}>محاسبهٔ دوباره</button></div>}
+          {quoteError && <div className={couponStyles.quoteError} role="alert"><p>{quoteError}</p><div className="flex flex-wrap items-baseline gap-x-4"><button type="button" disabled={loading} onClick={() => { setQuoteState(previous => ({ ...previous, quote: null, error: '', loading: true })); setQuoteReload(previous => previous + 1) }}>محاسبهٔ دوباره</button><Link href="/cart" className="font-bold underline">بازبینی سبد خرید</Link></div></div>}
           <div className={`${styles.summaryRow} mt-5`}><span>قیمت اصلی محصولات</span><strong>{quoteReady ? `${formatPrice(quote.grossSubtotal)} تومان` : '—'}</strong></div>
           {quoteReady && quote.productDiscount > 0 && <div className={`${styles.summaryRow} ${styles.savings}`}><span>تخفیف محصولات</span><strong>{formatPrice(quote.productDiscount)} تومان</strong></div>}
           {quoteReady && quote.couponDiscount > 0 && <div className={`${styles.summaryRow} ${styles.savings}`}><span>تخفیف کد</span><strong>{formatPrice(quote.couponDiscount)} تومان</strong></div>}

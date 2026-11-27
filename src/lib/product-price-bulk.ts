@@ -75,7 +75,7 @@ export function calculateProductPrice(price: number, settings: ProductPriceBulkS
   return Number(result)
 }
 
-function snapshot(product: PriceProduct): ProductPriceSnapshot {
+function snapshot(product: PriceProduct & { price: number }): ProductPriceSnapshot {
   return {
     price: product.price, salePrice: product.salePrice,
     saleStartsAt: product.saleStartsAt?.toISOString() ?? null,
@@ -159,7 +159,8 @@ export async function previewProductPrices(db: Pick<PrismaClient, 'product'>, bo
   const rows = ids.map(id => {
     const product = byId.get(id)
     if (!product) return { id, code: null, name: null, eligible: false, reason: 'محصول یافت نشد.', before: null, after: null }
-    const before = snapshot(product)
+    if (product.price === null) return { id, code: product.code, name: product.name, eligible: false, reason: 'ابتدا قیمت محصول را ثبت کنید.', before: null, after: null }
+    const before = snapshot({ ...product, price: product.price })
     try {
       const after = nextSnapshot(before, settings)
       signedRows.push({ id, code: product.code, name: product.name, before, after })

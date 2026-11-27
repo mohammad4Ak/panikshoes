@@ -1,4 +1,4 @@
-import type { Prisma } from '@prisma/client'
+import type { Prisma, ProductStatus } from '@prisma/client'
 import { ApiInputError, integerField, textField } from './api-input'
 import { inventoryKey } from './inventory-contract'
 import { recordStockMovement, type MovementContext } from './stock-movements'
@@ -54,7 +54,15 @@ function unavailable(productId: string, name: string, item: InventoryItem, avail
   })
 }
 
-export function assertInventoryAvailable(product: { id: string; name: string; inventoryConfigured: boolean; variants: { id: string; size: number; color: string; stock: number; isActive: boolean }[] }, items: InventoryItem[]) {
+export function assertProductPublished(product: { status?: ProductStatus }, item: InventoryItem) {
+  if (product.status !== 'DRAFT' && product.status !== 'ARCHIVED') return
+  throw new InventoryError('یکی از مدل‌های انتخاب‌شده دیگر عرضه نمی‌شود.', 409, 'PRODUCT_UNAVAILABLE', {
+    outOfStockDetails: [{ productId: item.productId, name: 'محصول', size: item.size, color: item.color, availableQuantity: 0 }],
+  })
+}
+
+export function assertInventoryAvailable(product: { id: string; name: string; status?: ProductStatus; inventoryConfigured: boolean; variants: { id: string; size: number; color: string; stock: number; isActive: boolean }[] }, items: InventoryItem[]) {
+  if (items[0]) assertProductPublished(product, items[0])
   if (!product.inventoryConfigured) throw new InventoryError('موجودی رنگ و سایز این محصول هنوز توسط فروشگاه تنظیم نشده است.', 409, 'INVENTORY_NOT_CONFIGURED')
   for (const [, entries] of groups(items)) for (const item of entries.values()) {
     const variant = product.variants.find(row => row.size === item.size && row.color === item.color && row.isActive)
@@ -63,7 +71,7 @@ export function assertInventoryAvailable(product: { id: string; name: string; in
 }
 
 /** Parent product locks serialize all edits/movements; variant guards prevent overselling a combination. */
-export async function reserveInventory(tx: Prisma.TransactionClient, items: InventoryItem[], options: { allowLegacy?: boolean; context?: MovementContext; expectedPricingVersions?: Map<string, number> } = {}): Promise<Map<string, string>> {
+export async function reserveInventory(tx: Prisma.TransactionClient, items: InventoryItem[], options: { allowLegacy?: boolean; requirePublished?: boolean; context?: MovementContext; expectedPricingVersions?: Map<string, number> } = {}): Promise<Map<string, string>> {
   const variants = new Map<string, string>()
   for (const [productId, entries] of groups(items)) {
     const guardPricing = options.expectedPricingVersions?.has(productId) ?? false
@@ -80,6 +88,7 @@ export async function reserveInventory(tx: Prisma.TransactionClient, items: Inve
       }
       throw error
     })
+    if (options.requirePublished) assertProductPublished(locked, entries.values().next().value!)
     const quantity = [...entries.values()].reduce((sum, item) => sum + item.quantity, 0)
     if (!Number.isSafeInteger(quantity) || quantity > MAX_AMOUNT) throw new InventoryError('تعداد سفارش از سقف مجاز بیشتر است', 400)
     if (!locked.inventoryConfigured) {

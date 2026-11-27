@@ -96,6 +96,22 @@ test('Search matches trimmed case-insensitive product names and category names w
   app.unmount()
 })
 
+test('Only published products can be chosen, and an archived selection stays visible for removal', async () => {
+  const app = await ready({
+    props: { productIds: ['shoe-3'] },
+    queue: [response([
+      { ...products[0], status: 'PUBLISHED' }, { ...products[1], status: 'DRAFT' }, { ...products[2], status: 'ARCHIVED' },
+    ])],
+  })
+  assert.ok(checkbox(app, 'shoe-1'))
+  assert.equal(checkbox(app, 'shoe-2'), undefined)
+  assert.match(text(selected(app)[0]), /بایگانی‌شده · پنهان از صفحهٔ اول/)
+  checkbox(app, 'shoe-3').props.onChange({ target: { checked: false } }); app.render()
+  assert.deepEqual(Array.from(app.props.productIds), [])
+  assert.equal(checkbox(app, 'shoe-3'), undefined)
+  app.unmount()
+})
+
 test('Selected products reorder without mutating their original array and can be removed or reset to automatic', async () => {
   const original = ['shoe-1', 'shoe-2', 'shoe-3']
   const app = await ready({ props: { productIds: original } })

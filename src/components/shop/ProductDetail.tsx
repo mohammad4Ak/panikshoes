@@ -13,9 +13,12 @@ import { productPricing } from '@/lib/pricing'
 import styles from './commerce.module.css'
 import engagement from './product-engagement.module.css'
 import ProductReviews from './ProductReviews'
+import ProductCard from './ProductCard'
+import type { ComponentProps } from 'react'
 import type { ProductVariant } from '@/types'
 
 interface ApiProduct {
+  status?: 'PUBLISHED'
   id: string
   name: string
   slug: string
@@ -36,36 +39,69 @@ interface ApiProduct {
   category: { name: string }
 }
 
-export default function ProductDetail({ slug }: { slug: string }) {
-  const [product, setProduct] = useState<ApiProduct | null>(null)
+interface ArchivedProduct {
+  status: 'ARCHIVED'
+  id: string
+  name: string
+  categoryId: string | null
+}
+
+type RelatedProduct = ComponentProps<typeof ProductCard>['product']
+type CatalogItem = Omit<RelatedProduct, 'category' | 'image'> & { images: string[]; category: { name: string } }
+
+export type DraftPreviewProduct = Omit<ApiProduct, 'status' | 'price' | 'category' | 'stock'> & {
+  status: 'DRAFT'
+  price: number | null
+  category: { name: string } | null
+}
+
+type ProductDetailProps =
+  | { slug: string; preview?: never }
+  | { slug?: never; preview: { product: DraftPreviewProduct; now: number } }
+
+function initialVariant(product: Pick<ApiProduct, 'inventoryConfigured' | 'variants'>) {
+  const available = product.inventoryConfigured === true ? (product.variants ?? []).filter(variant => variant.isActive && variant.stock > 0) : []
+  return available.find(variant => variant.size === 42) ?? available[0]
+}
+
+export default function ProductDetail({ slug, preview }: ProductDetailProps) {
+  const [fetchedProduct, setProduct] = useState<ApiProduct | ArchivedProduct | null>(null)
+  const product = preview?.product ?? fetchedProduct
+  const [related, setRelated] = useState<{ archivedId: string; products: RelatedProduct[] } | null>(null)
   const [loadedSlug, setLoadedSlug] = useState<string | null>(null)
-  const loading = loadedSlug !== slug
-  const [selectedSize, setSelectedSize] = useState<number | null>(null)
-  const [activeColor, setActiveColor] = useState('')
+  const loading = !preview && loadedSlug !== slug
+  const [selectedSize, setSelectedSize] = useState<number | null>(() => preview ? initialVariant(preview.product)?.size ?? null : null)
+  const [activeColor, setActiveColor] = useState(() => preview ? initialVariant(preview.product)?.color ?? '' : '')
   const [quantity, setQuantity] = useState(1)
   const [activeImage, setActiveImage] = useState(0)
-  const [pricingNow, setPricingNow] = useState(() => Date.now())
-  const addItem = useCart((state) => state.addItem)
-  const cartItems = useCart((state) => state.items) ?? []
+  const [pricingNow, setPricingNow] = useState(() => preview?.now ?? Date.now())
+  const addItem = useCart((state) => preview ? null : state.addItem)
+  const cartItems = useCart((state) => preview ? null : state.items) ?? []
+  const archived = product?.status === 'ARCHIVED' ? product : null
+  const archivedId = archived?.id
+  const archivedCategoryId = archived?.categoryId
+  const displayProduct = product && product.status !== 'ARCHIVED' ? product : null
   const syncRating = useCallback(({ average, count }: { average: number; count: number }) => {
-    setProduct((current) => current ? { ...current, ratingAverage: average, ratingCount: count } : current)
+    setProduct((current) => current && current.status !== 'ARCHIVED' ? { ...current, ratingAverage: average, ratingCount: count } : current)
   }, [])
 
   useEffect(() => {
+    if (slug === undefined) return
     const controller = new AbortController()
     fetch(`/api/products/${encodeURIComponent(slug)}`, { signal: controller.signal })
       .then(async (res) => {
         if (!res.ok) throw new Error('not found')
         return res.json()
       })
-      .then((data: ApiProduct) => {
+      .then((data: ApiProduct | ArchivedProduct | { status: 'DRAFT' }) => {
         if (controller.signal.aborted) return
+        if (data.status === 'DRAFT') throw new Error('not found')
         setProduct(data)
+        if (data.status === 'ARCHIVED') return
         setPricingNow(Date.now())
         setQuantity(1)
         setActiveImage(0)
-        const available = data.inventoryConfigured === true ? (data.variants ?? []).filter(variant => variant.isActive && variant.stock > 0) : []
-        const initial = available.find(variant => variant.size === 42) ?? available[0]
+        const initial = initialVariant(data)
         setSelectedSize(initial?.size ?? null)
         setActiveColor(initial?.color ?? '')
       })
@@ -75,12 +111,29 @@ export default function ProductDetail({ slug }: { slug: string }) {
   }, [slug])
 
   useEffect(() => {
+    if (loading || !archivedId || !archivedCategoryId) return
+    const controller = new AbortController()
+    const params = new URLSearchParams({ cat: archivedCategoryId, stock: '1' })
+    fetch(`/api/catalog/products?${params}`, { signal: controller.signal })
+      .then(async (response) => response.ok ? response.json() as Promise<{ items: CatalogItem[] }> : null)
+      .then((data) => {
+        if (controller.signal.aborted || !Array.isArray(data?.items)) return
+        const products = data.items.slice(0, 3).map((item) => ({
+          ...item, category: item.category.name, image: item.images[0] ?? '',
+        }))
+        setRelated({ archivedId, products })
+      })
+      .catch(() => { /* The category link is available even when recommendations cannot load. */ })
+    return () => controller.abort()
+  }, [archivedId, archivedCategoryId, loading])
+
+  useEffect(() => {
     const now = Date.now()
-    const next = [product?.saleStartsAt, product?.saleEndsAt].map(value => value ? Date.parse(value) : NaN).filter(value => Number.isFinite(value) && value > pricingNow)
+    const next = [displayProduct?.saleStartsAt, displayProduct?.saleEndsAt].map(value => value ? Date.parse(value) : NaN).filter(value => Number.isFinite(value) && value > pricingNow)
     if (!next.length) return
     const timer = setTimeout(() => setPricingNow(Date.now()), Math.max(0, Math.min(Math.min(...next) - now + 20, 2_147_483_647)))
     return () => clearTimeout(timer)
-  }, [product, pricingNow])
+  }, [displayProduct, pricingNow])
 
   if (loading) {
     return <div className={styles.page} aria-busy="true" aria-label="در حال بارگذاری محصول"><div className={styles.detailGrid}>
@@ -95,6 +148,22 @@ export default function ProductDetail({ slug }: { slug: string }) {
       <h1>این مدل رو پیدا نکردیم.</h1><p>مدل‌های دیگهٔ ویترین منتظر انتخاب تو هستند.</p>
       <Link href="/products" className="btn-primary">مشاهدهٔ محصولات <ArrowLeft size={18} /></Link>
     </div></div>
+  }
+
+  if (product.status === 'ARCHIVED') {
+    const products = related?.archivedId === product.id ? related.products : []
+    const categoryHref = product.categoryId ? `/products?cat=${encodeURIComponent(product.categoryId)}` : '/products'
+    return <div className={styles.page}>
+      <div className={styles.empty}>
+        <span className={styles.emptyIcon}><SneakerIcon size={36} /></span>
+        <h1>{product.name}</h1><p>این مدل دیگر عرضه نمی‌شود.</p>
+        <Link href={categoryHref} className="btn-primary">دیدن مدل‌های این مجموعه <ArrowLeft size={18} /></Link>
+      </div>
+      {products.length > 0 && <section className={engagement.engagementSection} aria-labelledby="product-alternatives-title">
+        <header className={engagement.sectionHeading}><h2 id="product-alternatives-title">مدل‌های مشابه موجود</h2></header>
+        <div className={engagement.alternatives}>{products.map((model) => <ProductCard key={model.id} product={model} />)}</div>
+      </section>}
+    </div>
   }
 
   const variants = product.inventoryConfigured === true ? (product.variants ?? []).filter(variant => variant.isActive) : []
@@ -114,18 +183,21 @@ export default function ProductDetail({ slug }: { slug: string }) {
     setQuantity(1)
   }
   const mainImage = product.images[activeImage] ?? product.images[0]
-  const pricing = productPricing(product, new Date(pricingNow))
+  const pricing = product.price === null ? null : productPricing({ ...product, price: product.price }, new Date(pricingNow))
   const handleAddToCart = () => {
-    if (!selectedVariant || availableQuantity < 1 || purchaseQuantity < 1) return
-    const currentPricing = productPricing(product)
+    if (!addItem || product.price === null || !selectedVariant || availableQuantity < 1 || purchaseQuantity < 1) return
+    const currentPricing = productPricing({ ...product, price: product.price })
     addItem({ productId: product.id, name: product.name, price: currentPricing.effectivePrice, originalPrice: currentPricing.originalPrice, image: product.images[0], size: selectedVariant.size, color: selectedVariant.color, variantId: selectedVariant.id, quantity: purchaseQuantity })
     toast('محصول به سبد خرید اضافه شد', product.name)
   }
 
-  return <div className={styles.page}>
-    <nav className={styles.breadcrumb} aria-label="مسیر صفحه">
+  return <div className={preview ? `${styles.page} ${styles.previewPage}` : styles.page}>
+    {preview ? <div className={styles.previewNotice}>
+      <div><strong>پیش‌نمایش پیش‌نویس</strong><p>نمایش محصول برای ادمین پیش از انتشار</p></div>
+      <Link href="/admin/products" className="btn-outline"><ArrowLeft size={16} aria-hidden="true" />بازگشت به محصولات</Link>
+    </div> : <nav className={styles.breadcrumb} aria-label="مسیر صفحه">
       <Link href="/">خانه</Link><span>/</span><Link href="/products">محصولات</Link><span>/</span><span>{product.name}</span>
-    </nav>
+    </nav>}
     <div className={styles.detailGrid}>
       <div className={styles.gallery} data-reveal>
         <div className={styles.mainImage}>
@@ -138,18 +210,18 @@ export default function ProductDetail({ slug }: { slug: string }) {
         </div>}
       </div>
       <div className={styles.detailInfo}>
-        <span className={styles.detailCategory}>{product.category?.name}</span>
+        <span className={styles.detailCategory}>{product.category?.name ?? (preview ? 'بدون دسته‌بندی' : '')}</span>
         <h1>{product.name}</h1>
-        <a href="#product-reviews" className={engagement.detailRating}>
+        {!preview && <a href="#product-reviews" className={engagement.detailRating}>
           <Star size={16} aria-hidden="true" />
           {(product.ratingCount ?? 0) > 0 ? <><strong>{new Intl.NumberFormat('fa-IR', { maximumFractionDigits: 1 }).format(product.ratingAverage ?? 0)}</strong><span>از ۵ · {formatPrice(product.ratingCount ?? 0)} امتیاز</span></> : <span>اولین امتیاز را ثبت کن</span>}
-        </a>
+        </a>}
         <div className={styles.detailPrice}>
-          <div className={styles.priceStack}>
+          {pricing ? <div className={styles.priceStack}>
             {pricing.isDiscounted && <div className={styles.saleLine}><del className={styles.originalPrice}>{formatPrice(pricing.originalPrice)} تومان</del><span className={styles.salePill}>{pricing.discountPercent ? `${formatPrice(pricing.discountPercent)}٪ تخفیف` : 'تخفیف ویژه'}</span></div>}
             <p className={styles.price}>{formatPrice(pricing.effectivePrice)} <small>تومان</small></p>
-          </div>
-          <span className={styles.stock} aria-live="polite">{outOfStock ? 'فعلاً ناموجود' : selectedVariant ? `${formatPrice(selectedVariant.stock)} جفت از سایز ${formatPrice(selectedVariant.size)}، رنگ ${selectedVariant.color}` : 'رنگ و سایز را انتخاب کن'}</span>
+          </div> : <p className={styles.previewMissing}>قیمت ثبت نشده</p>}
+          <span className={styles.stock} aria-live="polite">{preview && !product.inventoryConfigured ? 'موجودی ثبت نشده' : outOfStock ? 'فعلاً ناموجود' : selectedVariant ? `${formatPrice(selectedVariant.stock)} جفت از سایز ${formatPrice(selectedVariant.size)}، رنگ ${selectedVariant.color}` : 'رنگ و سایز را انتخاب کن'}</span>
         </div>
         {product.description && <p className={styles.description}>{product.description}</p>}
         {sizes.length > 0 && <div className={styles.options}>
@@ -160,7 +232,7 @@ export default function ProductDetail({ slug }: { slug: string }) {
           <h2>رنگ دلخواهت</h2>
           <div className={styles.choices}>{colors.map((color) => <button key={color} disabled={!variants.some(variant => variant.size === selectedSize && variant.color === color && remaining(variant) > 0)} onClick={() => { setActiveColor(color); setQuantity(1) }} aria-pressed={activeColor === color} className={`${styles.choice} ${activeColor === color ? styles.choiceActive : ''}`}>{color}</button>)}</div>
         </div>}
-        <div className={styles.purchase}>
+        {!preview && <><div className={styles.purchase}>
           <div className={styles.quantity}>
             <button onClick={() => setQuantity(Math.max(1, purchaseQuantity - 1))} disabled={availableQuantity < 1 || purchaseQuantity <= 1} aria-label="کاهش تعداد"><Minus size={15} /></button>
             <span aria-live="polite">{formatPrice(Math.max(1, purchaseQuantity))}</span>
@@ -171,6 +243,7 @@ export default function ProductDetail({ slug }: { slug: string }) {
         {selectedVariant && inCart(selectedVariant) > 0 && <p className="text-mist text-xs mt-3">{formatPrice(inCart(selectedVariant))} جفت از این رنگ و سایز در سبدت هست؛ {formatPrice(availableQuantity)} جفت دیگر می‌توانی اضافه کنی.</p>}
         {!outOfStock && availableQuantity > 0 && purchaseQuantity >= availableQuantity && <p className="text-mist text-xs mt-3">بیشتر از این مقدار از رنگ و سایز انتخابی موجود نیست</p>}
         <Link href="/cart" className={styles.cartLink}>مشاهدهٔ سبد خرید <ArrowLeft size={16} /></Link>
+        </>}
         <div className={styles.perks}>
           <span><RotateCcw />۷ روز ضمانت بازگشت</span>
           <span><ShieldCheck />ضمانت اصالت کالا</span>
@@ -184,6 +257,6 @@ export default function ProductDetail({ slug }: { slug: string }) {
         {product.specifications.map((specification, index) => <tr key={`${specification.name}-${index}`}><th scope="row">{specification.name}</th><td>{specification.value}</td></tr>)}
       </tbody></table>
     </section>}
-    <ProductReviews key={product.id} productId={product.id} slug={product.slug} initialAverage={product.ratingAverage} initialCount={product.ratingCount} onSummaryChange={syncRating} />
+    {!preview && <ProductReviews key={product.id} productId={product.id} slug={product.slug} initialAverage={product.ratingAverage} initialCount={product.ratingCount} onSummaryChange={syncRating} />}
   </div>
 }

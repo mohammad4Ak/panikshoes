@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect, useRef } from 'react'
+import type { ProductStatus } from '@prisma/client'
 import Link from 'next/link'
 import { Plus, Pencil, Trash2, Eye, X, ArrowUp, ArrowDown } from 'lucide-react'
 import MultiImageInput from '@/components/admin/MultiImageInput'
@@ -27,7 +28,7 @@ interface Product {
   name: string
   slug: string
   description: string
-  price: number
+  price: number | null
   pricingVersion?: number
   salePrice?: number | null
   saleStartsAt?: string | null
@@ -42,8 +43,9 @@ interface Product {
   legacyStock?: number
   variants?: InventoryVariant[]
   featured: boolean
-  categoryId: string
-  category: { name: string }
+  status?: ProductStatus
+  categoryId: string | null
+  category: { name: string } | null
   specifications?: Specification[]
 }
 
@@ -57,8 +59,8 @@ const emptyForm = {
   saleEndsAt: '',
   images: [] as string[],
   categoryId: '',
-  sizes: '40, 41, 42, 43',
-  colors: 'مشکی, سفید',
+  sizes: '',
+  colors: '',
   variantStocks: {} as Record<string, string>,
   featured: false,
   specifications: [] as SpecificationRow[],
@@ -67,6 +69,11 @@ const emptyForm = {
 const variantKey = (size: number, color: string) => JSON.stringify([size, color])
 const MAX_STOCK = 2_147_483_647
 const normalizeProductSearch = (value: string) => toAsciiDigits(value).trim().toLocaleLowerCase('fa-IR').replace(/ي/g, 'ی').replace(/ك/g, 'ک')
+const productStatusLabels: Record<ProductStatus, string> = { DRAFT: 'پیش‌نویس', PUBLISHED: 'منتشرشده', ARCHIVED: 'بایگانی‌شده' }
+const nextProductStatus: Record<ProductStatus, ProductStatus> = { DRAFT: 'PUBLISHED', PUBLISHED: 'ARCHIVED', ARCHIVED: 'DRAFT' }
+const productStatusActions: Record<ProductStatus, string> = { PUBLISHED: 'انتشار', ARCHIVED: 'بایگانی', DRAFT: 'بازگرداندن به پیش‌نویس' }
+const productStatus = (product: Product): ProductStatus => product.status ?? 'PUBLISHED'
+const hasPrice = (product: Product): product is Product & { price: number } => typeof product.price === 'number'
 type InventoryBaseline = { version: number | null; configured: boolean; sizes: number[]; colors: string[]; stocks: Record<string, string>; legacyStock: number }
 
 function inventoryDimensions(sizeText: string, colorText: string) {
@@ -102,9 +109,8 @@ function dateTimeInput(value?: string | null) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
-function discountStatus(product: Product) {
-  if (product.salePrice == null) return ''
-  if (productPricing(product).isDiscounted) return 'تخفیف فعال'
+function discountStatus(product: Product, isDiscounted: boolean) {
+  if (isDiscounted) return 'تخفیف فعال'
   if (product.saleStartsAt && new Date(product.saleStartsAt).getTime() > Date.now()) return 'تخفیف زمان‌بندی‌شده'
   return 'تخفیف پایان‌یافته'
 }
@@ -129,11 +135,14 @@ export default function AdminProductsPage() {
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null)
   const [categoryFilter, setCategoryFilter] = useState('')
+  const [statusFilter, setStatusFilter] = useState<ProductStatus | ''>('')
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [bulkOpen, setBulkOpen] = useState(false)
   const [bulkBusy, setBulkBusy] = useState(false)
   const bulkBusyRef = useRef(false)
   const savingRef = useRef(false)
+  const editingProduct = products.find(product => product.id === editingId)
+  const isDraft = !editingProduct || productStatus(editingProduct) === 'DRAFT'
 
   useEffect(() => {
     const controller = new AbortController()
@@ -149,7 +158,10 @@ export default function AdminProductsPage() {
           if (!Array.isArray(data[index])) throw new Error('پاسخ محصولات یا دسته‌بندی‌ها معتبر نیست.')
         }
         if (!controller.signal.aborted) {
-          setProducts(data[0])
+          const loadedProducts = data[0] as Product[]
+          const pricedIds = new Set(loadedProducts.filter(hasPrice).map(product => product.id))
+          setProducts(loadedProducts)
+          setSelectedIds(previous => previous.some(id => !pricedIds.has(id)) ? previous.filter(id => pricedIds.has(id)) : previous)
           setCategories(data[1])
           setLoadError('')
         }
@@ -172,7 +184,7 @@ export default function AdminProductsPage() {
     setOriginalPricing(null)
     setStockConflict(false)
     setPriceConflict(false)
-    setForm({ ...emptyForm, categoryId: categories[0]?.id ?? '' })
+    setForm(emptyForm)
     setMessage(null)
     setModalOpen(true)
   }
@@ -192,12 +204,12 @@ export default function AdminProductsPage() {
       name: product.name,
       code: product.code,
       description: product.description,
-      price: String(product.price),
+      price: product.price == null ? '' : String(product.price),
       salePrice: product.salePrice == null ? '' : String(product.salePrice),
       saleStartsAt: dateTimeInput(product.saleStartsAt),
       saleEndsAt: dateTimeInput(product.saleEndsAt),
       images: product.images,
-      categoryId: product.categoryId,
+      categoryId: product.categoryId ?? '',
       sizes: product.sizes.join(', '),
       colors: product.colors.join(', '),
       variantStocks: inventory.stocks,
@@ -249,8 +261,11 @@ export default function AdminProductsPage() {
       return
     }
     const dimensionsChanged = !originalInventory || JSON.stringify(dimensions.sizes) !== JSON.stringify(originalInventory.sizes) || JSON.stringify(dimensions.colors) !== JSON.stringify(originalInventory.colors)
-    const inventoryChanged = !editingId || dimensionsChanged || variants.some(row => row.stock !== Number(originalInventory?.stocks[variantKey(row.size, row.color)] ?? '0')) || Boolean(originalInventory && !originalInventory.configured && inventoryTouched)
-    if (editingId && inventoryChanged && originalInventory?.version == null) {
+    const inventoryChanged = editingId
+      ? dimensionsChanged || variants.some(row => row.stock !== Number(originalInventory?.stocks[variantKey(row.size, row.color)] ?? '0')) || Boolean(originalInventory && !originalInventory.configured && inventoryTouched)
+      : dimensions.sizes.length > 0 || dimensions.colors.length > 0
+    const sendVariants = inventoryChanged && (dimensions.rows.length > 0 || originalInventory?.configured || inventoryTouched)
+    if (editingId && sendVariants && originalInventory?.version == null) {
       setStockConflict(true)
       setMessage({ text: 'نسخهٔ موجودی در دسترس نیست؛ موجودی سایز و رنگ را تازه‌سازی کن.', error: true })
       return
@@ -284,7 +299,7 @@ export default function AdminProductsPage() {
     setMessage(null)
 
     const pricing = {
-      price: Number(form.price), salePrice: form.salePrice === '' ? null : Number(form.salePrice),
+      price: form.price === '' ? null : Number(form.price), salePrice: form.salePrice === '' ? null : Number(form.salePrice),
       saleStartsAt: saleStartsAt?.toISOString() ?? null, saleEndsAt: saleEndsAt?.toISOString() ?? null,
     }
     // Preserve exact stored timestamps unless their minute-level inputs changed.
@@ -298,9 +313,10 @@ export default function AdminProductsPage() {
       ...(!editingId || code !== originalCode ? { code } : {}),
       description: form.description,
       ...(pricingChanged ? { ...pricing, ...(editingId ? { expectedPricing: originalPricing } : {}) } : {}),
-      images: form.images,
-      categoryId: form.categoryId,
-      ...(inventoryChanged ? { sizes: dimensions.sizes, colors: dimensions.colors, variants, ...(editingId ? { expectedInventoryVersion: originalInventory!.version } : {}) } : {}),
+      ...(isDraft || JSON.stringify(form.images) !== JSON.stringify(editingProduct?.images) ? { images: form.images } : {}),
+      categoryId: form.categoryId || null,
+      ...(inventoryChanged ? { sizes: dimensions.sizes, colors: dimensions.colors } : {}),
+      ...(sendVariants ? { variants, ...(editingId ? { expectedInventoryVersion: originalInventory!.version } : {}) } : {}),
       featured: form.featured,
       specifications,
     }
@@ -321,7 +337,7 @@ export default function AdminProductsPage() {
         return
       }
 
-      setMessage({ text: editingId ? 'محصول ویرایش شد ✓' : 'محصول اضافه شد ✓', error: false })
+      setMessage({ text: isDraft ? 'پیش‌نویس ذخیره شد.' : 'تغییرات محصول ذخیره شد.', error: false })
       setModalOpen(false)
       setLoading(true)
       setReloadKey((value) => value + 1)
@@ -342,9 +358,9 @@ export default function AdminProductsPage() {
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || 'دریافت اطلاعات تازه انجام نشد.')
       if (pricingOnly) {
-        if (!Number.isSafeInteger(data.price) || data.price < 1) throw new Error('پاسخ قیمت معتبر نیست.')
+        if (!(isDraft && data.price === null) && (!Number.isSafeInteger(data.price) || data.price < 1)) throw new Error('پاسخ قیمت معتبر نیست.')
         setOriginalPricing({ price: data.price, salePrice: data.salePrice ?? null, saleStartsAt: data.saleStartsAt ?? null, saleEndsAt: data.saleEndsAt ?? null, ...(Number.isSafeInteger(data.pricingVersion) ? { pricingVersion: data.pricingVersion } : {}) })
-        setForm(previous => ({ ...previous, price: String(data.price), salePrice: data.salePrice == null ? '' : String(data.salePrice), saleStartsAt: dateTimeInput(data.saleStartsAt), saleEndsAt: dateTimeInput(data.saleEndsAt) }))
+        setForm(previous => ({ ...previous, price: data.price == null ? '' : String(data.price), salePrice: data.salePrice == null ? '' : String(data.salePrice), saleStartsAt: dateTimeInput(data.saleStartsAt), saleEndsAt: dateTimeInput(data.saleEndsAt) }))
         setPriceConflict(false)
       } else {
         if (typeof data.inventoryConfigured !== 'boolean' || !Number.isSafeInteger(data.inventoryVersion) || data.inventoryVersion < 0 || !Array.isArray(data.sizes) || !Array.isArray(data.colors) || !Array.isArray(data.variants) || data.variants.some((variant: InventoryVariant) => !Number.isSafeInteger(variant.stock) || variant.stock < 0 || typeof variant.isActive !== 'boolean')) throw new Error('پاسخ موجودی معتبر نیست.')
@@ -385,15 +401,41 @@ export default function AdminProductsPage() {
     }
   }
 
+  const changeProductStatus = async (product: Product) => {
+    if (savingRef.current || bulkBusyRef.current || modalOpen || loading || loadError) return
+    const status = nextProductStatus[productStatus(product)]
+    if (status === 'ARCHIVED' && !confirm(`«${product.name}» بایگانی شود؟ محصول از فروشگاه کنار می‌رود و سابقهٔ سفارش‌ها حفظ می‌شود.`)) return
+    savingRef.current = true
+    setSaving(true)
+    setMessage(null)
+    try {
+      const res = await fetch(`/api/products/${encodeURIComponent(product.id)}`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status }),
+      })
+      const data = await res.json().catch(() => null)
+      if (!res.ok) throw new Error(typeof data?.error === 'string' ? data.error : 'تغییر وضعیت محصول انجام نشد.')
+      if (data?.id !== product.id || data?.status !== status) throw new Error('پاسخ تغییر وضعیت معتبر نیست.')
+      setProducts(previous => previous.map(row => row.id === product.id ? { ...row, status } : row))
+      setMessage({ text: `وضعیت «${product.name}» به «${productStatusLabels[status]}» تغییر کرد.`, error: false })
+    } catch (cause) {
+      setMessage({ text: cause instanceof Error && cause.name !== 'TypeError' ? cause.message : 'ارتباط با سرور برقرار نشد.', error: true })
+    } finally {
+      savingRef.current = false
+      setSaving(false)
+    }
+  }
+
   const normalizedQuery = normalizeProductSearch(searchQuery)
-  const filtered = products.filter((p) => (!categoryFilter || p.categoryId === categoryFilter) && [p.name, p.code].some(value => normalizeProductSearch(value).includes(normalizedQuery)))
+  const filtered = products.filter(p => (!categoryFilter || p.categoryId === categoryFilter) &&
+    (!statusFilter || productStatus(p) === statusFilter) && [p.name, p.code].some(value => normalizeProductSearch(value).includes(normalizedQuery)))
+  const filteredPriced = filtered.filter(hasPrice)
   const hiddenSelectedCount = selectedIds.filter(id => !filtered.some(product => product.id === id)).length
-  const allFilteredSelected = filtered.length > 0 && filtered.every(product => selectedIds.includes(product.id))
+  const allFilteredSelected = filteredPriced.length > 0 && filteredPriced.every(product => selectedIds.includes(product.id))
   const selectionLocked = bulkBusy || saving || modalOpen || loading || !!loadError
   const selectFiltered = () => {
     if (bulkBusyRef.current || savingRef.current || modalOpen || loading || loadError) return
-    if (filtered.length > PRODUCT_PRICE_BULK_LIMIT) { setMessage({ text: 'نتایج بیشتر از ۲۰۰ محصول است؛ فیلتر را محدودتر کن یا محصول‌ها را جداگانه انتخاب کن.', error: true }); return }
-    setSelectedIds(filtered.map(product => product.id))
+    if (filteredPriced.length > PRODUCT_PRICE_BULK_LIMIT) { setMessage({ text: 'نتایج بیشتر از ۲۰۰ محصول است؛ فیلتر را محدودتر کن یا محصول‌ها را جداگانه انتخاب کن.', error: true }); return }
+    setSelectedIds(filteredPriced.map(product => product.id))
   }
   const toggleProduct = (id: string, checked: boolean) => {
     if (bulkBusyRef.current || savingRef.current || modalOpen || loading || loadError) return
@@ -412,7 +454,12 @@ export default function AdminProductsPage() {
         </button>
       </div>
 
-      {message && !modalOpen && <p role={message.error ? 'alert' : 'status'} className={`px-4 py-3 rounded-2xl mb-6 ${message.error ? 'bg-red-50 text-red-700' : 'bg-green-50 text-green-700'}`}>{message.text}</p>}
+      {message && !modalOpen && (
+        <div className={productStyles.productNotice} data-error={message.error}>
+          <p role={message.error ? 'alert' : 'status'} aria-atomic="true">{message.text}</p>
+          <button type="button" aria-label="بستن اعلان" onClick={() => setMessage(null)}><X size={17} aria-hidden="true" /></button>
+        </div>
+      )}
 
       {/* Search */}
       <div className={`${styles.searchPanel} ${productStyles.filters}`}>
@@ -426,18 +473,22 @@ export default function AdminProductsPage() {
           onChange={(e) => { if (!bulkBusyRef.current) setSearchQuery(e.target.value) }}
         />
         <EnhancedSelect aria-label="فیلتر دسته‌بندی محصولات" value={categoryFilter} disabled={bulkBusy} onChange={event => { if (!bulkBusyRef.current) setCategoryFilter(event.target.value) }}><option value="">همهٔ دسته‌بندی‌ها</option>{categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</EnhancedSelect>
+        <EnhancedSelect aria-label="فیلتر وضعیت انتشار محصولات" value={statusFilter} disabled={bulkBusy} onChange={event => { if (!bulkBusyRef.current) setStatusFilter(event.target.value as ProductStatus | '') }}>
+          <option value="">همهٔ وضعیت‌ها</option>
+          {Object.entries(productStatusLabels).map(([status, label]) => <option key={status} value={status}>{label}</option>)}
+        </EnhancedSelect>
       </div>
 
       <div className={productStyles.selectionBar}>
         <div><strong>{selectedIds.length.toLocaleString('fa-IR')} محصول انتخاب‌شده</strong><small>حداکثر ۲۰۰ محصول · {filtered.length.toLocaleString('fa-IR')} نتیجهٔ فیلتر{hiddenSelectedCount > 0 ? ` · ${hiddenSelectedCount.toLocaleString('fa-IR')} انتخاب خارج از فیلتر فعلی` : ''}</small></div>
         <div className={productStyles.selectionActions}>
-          <button type="button" className="btn-outline" disabled={selectionLocked || !filtered.length || filtered.length > PRODUCT_PRICE_BULK_LIMIT} onClick={selectFiltered}>انتخاب همه نتایج فیلتر</button>
+          <button type="button" className="btn-outline" disabled={selectionLocked || !filteredPriced.length || filteredPriced.length > PRODUCT_PRICE_BULK_LIMIT} onClick={selectFiltered}>انتخاب همه نتایج فیلتر</button>
           <button type="button" className="btn-outline" disabled={selectionLocked || !selectedIds.length} onClick={() => { if (!bulkBusyRef.current && !savingRef.current) setSelectedIds([]) }}>پاک‌کردن انتخاب</button>
           <button type="button" className="btn-primary" aria-expanded={bulkOpen} aria-controls="product-price-bulk-panel" disabled={bulkBusy || saving || modalOpen || loading || !!loadError || !selectedIds.length} onClick={() => { if (!bulkBusyRef.current && !savingRef.current) setBulkOpen(previous => !previous) }}>ویرایش گروهی قیمت</button>
         </div>
       </div>
-      {filtered.length > PRODUCT_PRICE_BULK_LIMIT && <p className={productStyles.selectionHint}>برای انتخاب همهٔ نتایج، جستجو یا دسته‌بندی را به حداکثر ۲۰۰ محصول محدود کن.</p>}
-      <div id="product-price-bulk-panel"><ProductPriceBulk open={bulkOpen} selectedIds={selectedIds} products={products} disabled={saving || modalOpen || !!loadError} onClose={() => setBulkOpen(false)} onRecovery={() => setBulkOpen(true)} onBusyChange={busy => { bulkBusyRef.current = busy; setBulkBusy(busy) }} onCompleted={() => { setLoading(true); setReloadKey(value => value + 1) }} /></div>
+      {filteredPriced.length > PRODUCT_PRICE_BULK_LIMIT && <p className={productStyles.selectionHint}>برای انتخاب همهٔ نتایج، جستجو یا دسته‌بندی را به حداکثر ۲۰۰ محصول محدود کن.</p>}
+      <div id="product-price-bulk-panel"><ProductPriceBulk open={bulkOpen} selectedIds={selectedIds} products={products.filter(hasPrice)} disabled={saving || modalOpen || !!loadError} onClose={() => setBulkOpen(false)} onRecovery={() => setBulkOpen(true)} onBusyChange={busy => { bulkBusyRef.current = busy; setBulkBusy(busy) }} onCompleted={() => { setLoading(true); setReloadKey(value => value + 1) }} /></div>
 
       {/* Products Table */}
       <div className={styles.tablePanel}>
@@ -446,66 +497,82 @@ export default function AdminProductsPage() {
         ) : loadError ? (
           <div className="p-12 text-center"><p role="alert" className="text-red-700 mb-4">{loadError}</p><button className="btn-outline" onClick={() => { setLoading(true); setLoadError(''); setReloadKey((value) => value + 1) }}>تلاش دوباره</button></div>
         ) : (
-          <div className="overflow-x-auto">
-        <table className="w-full min-w-[720px]">
-            <thead className="bg-night text-white">
-              <tr>
-                <th className="px-4 py-3"><input type="checkbox" className={productStyles.selectionCheckbox} aria-label="انتخاب همه محصولات فیلترشده" checked={allFilteredSelected} disabled={selectionLocked || !filtered.length || (!allFilteredSelected && filtered.length > PRODUCT_PRICE_BULK_LIMIT)} onChange={event => { if (bulkBusyRef.current || savingRef.current || modalOpen) return; if (event.target.checked) selectFiltered(); else setSelectedIds(previous => previous.filter(id => !filtered.some(product => product.id === id))) }} /></th>
-                <th className="px-4 py-3 md:px-6 md:py-4 text-right">نام محصول</th>
-                <th className="px-4 py-3 md:px-6 md:py-4 text-right">دسته بندی</th>
-                <th className="px-4 py-3 md:px-6 md:py-4 text-right">قیمت</th>
-                <th className="px-4 py-3 md:px-6 md:py-4 text-right">موجودی</th>
-                <th className="px-4 py-3 md:px-6 md:py-4 text-right">ویژه</th>
-                <th className="px-4 py-3 md:px-6 md:py-4 text-right">عملیات</th>
+          <div className={productStyles.productTableContainer}>
+          <table className={productStyles.productTable} role="table" aria-label="فهرست محصولات">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th scope="col" role="columnheader"><label className={productStyles.selectControl}>
+                  <input type="checkbox" className={productStyles.selectionCheckbox} aria-label="انتخاب همه محصولات فیلترشده" checked={allFilteredSelected} disabled={selectionLocked || !filteredPriced.length || (!allFilteredSelected && filteredPriced.length > PRODUCT_PRICE_BULK_LIMIT)} onChange={event => { if (bulkBusyRef.current || savingRef.current || modalOpen) return; if (event.target.checked) selectFiltered(); else setSelectedIds(previous => previous.filter(id => !filteredPriced.some(product => product.id === id))) }} />
+                  <span className={productStyles.mobileCellLabel} aria-hidden="true">انتخاب همهٔ محصولات فیلترشده</span>
+                </label></th>
+                <th scope="col" role="columnheader">نام محصول</th>
+                <th scope="col" role="columnheader">دسته‌بندی</th>
+                <th scope="col" role="columnheader">قیمت</th>
+                <th scope="col" role="columnheader">موجودی</th>
+                <th scope="col" role="columnheader">ویژه</th>
+                <th scope="col" role="columnheader">عملیات</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-line">
-              {filtered.map((product) => (
-                <tr key={product.id} className="hover:bg-fog/30">
-                  <td className="px-4 py-3"><input type="checkbox" className={productStyles.selectionCheckbox} aria-label={`انتخاب ${product.name}، کد ${product.code}`} checked={selectedIds.includes(product.id)} disabled={selectionLocked || (!selectedIds.includes(product.id) && selectedIds.length >= PRODUCT_PRICE_BULK_LIMIT)} onChange={event => toggleProduct(product.id, event.target.checked)} /></td>
-                  <td className="px-4 py-3 md:px-6 md:py-4 font-medium">{product.name}<small className={productStyles.productCode}>کد: <bdi dir="ltr">{product.code}</bdi></small></td>
-                  <td className="px-6 py-4">
-                    <span className="px-3 py-1 bg-brand/10 text-brand rounded-full text-sm">
-                      {product.category.name}
-                    </span>
-                  </td>
-                  <td className="px-6 py-4"><div className={productStyles.tablePrice}>{productPricing(product).isDiscounted && <del>{formatPrice(product.price)} تومان</del>}<span>{formatPrice(productPricing(product).effectivePrice)} تومان</span>{product.salePrice != null && <small>{discountStatus(product)}</small>}</div></td>
-                  <td className="px-6 py-4">{product.stock.toLocaleString('fa-IR')}{product.inventoryConfigured === false && <small className={productStyles.inventoryPending}>نیاز به تخصیص سایز و رنگ</small>}</td>
-                  <td className="px-6 py-4">
-                    {product.featured && <span className="text-green-600 font-bold">✓</span>}
-                  </td>
-                  <td className="px-6 py-4">
-                    <div className="flex items-center gap-2">
-                      <Link
-                        href={`/products/${product.slug}`}
-                        className="p-2 hover:bg-fog rounded-2xl transition-colors"
-                        title="مشاهده در فروشگاه"
-                      >
-                        <Eye className="w-5 h-5 text-night" />
-                      </Link>
-                      <button
-                        onClick={() => openEditModal(product)}
-                        disabled={bulkBusy || saving}
-                        className="p-2 hover:bg-fog rounded-2xl transition-colors"
-                        title="ویرایش"
-                      >
-                        <Pencil className="w-5 h-5 text-brand" />
-                      </button>
-                      <button
-                        onClick={() => handleDelete(product.id)}
-                        disabled={bulkBusy || saving}
-                        className="p-2 hover:bg-fog rounded-2xl transition-colors"
-                        title="حذف"
-                      >
-                        <Trash2 className="w-5 h-5 text-red-600" />
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
+            <tbody role="rowgroup">
+              {filtered.map((product) => {
+                const status = productStatus(product)
+                const pricing = hasPrice(product) ? productPricing(product) : null
+                const statusAction = productStatusActions[nextProductStatus[status]]
+                return (
+                  <tr key={product.id} className={productStyles.productRow} role="row">
+                    <td className={productStyles.selectCell} role="cell"><label className={productStyles.selectControl}>
+                      <input type="checkbox" className={productStyles.selectionCheckbox} aria-label={`انتخاب ${product.name}، کد ${product.code}`} checked={selectedIds.includes(product.id)}
+                        disabled={selectionLocked || !pricing || (!selectedIds.includes(product.id) && selectedIds.length >= PRODUCT_PRICE_BULK_LIMIT)}
+                        title={pricing ? undefined : 'ابتدا قیمت محصول را ثبت کنید'} onChange={event => toggleProduct(product.id, event.target.checked)} />
+                    </label></td>
+                    <td className={productStyles.identityCell} role="cell">{product.name}
+                      <small className={productStyles.productCode}>کد: <bdi dir="ltr">{product.code}</bdi></small>
+                      <span className={productStyles.statusChip} data-status={status}>{productStatusLabels[status]}</span>
+                    </td>
+                    <td className={productStyles.categoryCell} role="cell">
+                      <span className={productStyles.mobileCellLabel} aria-hidden="true">دسته‌بندی</span>
+                      <span className={productStyles.categoryChip} title={product.category?.name}>{product.category?.name ?? 'بدون دسته‌بندی'}</span>
+                    </td>
+                    <td className={productStyles.priceCell} role="cell">
+                      <span className={productStyles.mobileCellLabel} aria-hidden="true">قیمت</span>
+                      <div className={productStyles.tablePrice}>
+                        {pricing ? <>
+                          {pricing.isDiscounted && <del>{formatPrice(pricing.originalPrice)} تومان</del>}
+                          <span>{formatPrice(pricing.effectivePrice)} تومان</span>
+                          {product.salePrice != null && <small>{discountStatus(product, pricing.isDiscounted)}</small>}
+                        </> : <span className="text-mist">ثبت‌نشده</span>}
+                      </div>
+                    </td>
+                    <td className={productStyles.stockCell} role="cell">
+                      <span className={productStyles.mobileCellLabel} aria-hidden="true">موجودی</span>
+                      {product.stock.toLocaleString('fa-IR')}{product.inventoryConfigured === false && <small className={productStyles.inventoryPending}>نیاز به تخصیص سایز و رنگ</small>}
+                    </td>
+                    <td className={productStyles.featuredCell} role="cell">
+                      <span className={productStyles.mobileCellLabel} aria-hidden="true">ویژه</span>
+                      {product.featured ? <span className="text-green-600 font-bold" aria-label="محصول ویژه">✓</span> : <span className="text-mist">—</span>}
+                    </td>
+                    <td className={productStyles.actionsCell} role="cell">
+                      <div className={productStyles.productActions}>
+                        <button type="button" className={productStyles.statusAction} aria-label={`${statusAction} ${product.name}`} disabled={selectionLocked} onClick={() => void changeProductStatus(product)}>{statusAction}</button>
+                        {status === 'DRAFT' ? <Link href={`/admin/products/${encodeURIComponent(product.id)}/preview`} prefetch={false} className={productStyles.previewAction} aria-label={`پیش‌نمایش ${product.name}`}>
+                          <Eye size={16} aria-hidden="true" /> پیش‌نمایش
+                        </Link> : <Link href={`/products/${encodeURIComponent(product.slug)}`} className="p-2 hover:bg-fog rounded-2xl transition-colors" title="مشاهده در فروشگاه">
+                          <Eye className="w-5 h-5 text-night" />
+                        </Link>}
+                        <button onClick={() => openEditModal(product)} disabled={bulkBusy || saving} className="p-2 hover:bg-fog rounded-2xl transition-colors" title="ویرایش">
+                          <Pencil className="w-5 h-5 text-brand" />
+                        </button>
+                        <button onClick={() => handleDelete(product.id)} disabled={bulkBusy || saving} className="p-2 hover:bg-fog rounded-2xl transition-colors" title="حذف">
+                          <Trash2 className="w-5 h-5 text-red-600" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                )
+              })}
               {filtered.length === 0 && (
-                <tr>
-                  <td colSpan={7} className="px-6 py-8 text-center text-mist">
+                <tr className={productStyles.emptyProductRow} role="row">
+                  <td colSpan={7} className="px-6 py-8 text-center text-mist" role="cell">
                     محصولی پیدا نشد
                   </td>
                 </tr>
@@ -535,9 +602,11 @@ export default function AdminProductsPage() {
             </div>
 
             <form onSubmit={handleSave} className="space-y-4">
+              {isDraft && <p className={productStyles.draftHint}>برای ذخیرهٔ پیش‌نویس، نام و کد کافی است. قیمت، دسته‌بندی و دست‌کم یک عکس را برای انتشار تکمیل کن.</p>}
               <div>
-                <label className="block font-bold mb-2">نام محصول *</label>
+                <label htmlFor="product-name" className="block font-bold mb-2">نام محصول *</label>
                 <input
+                  id="product-name"
                   required
                   className="input-field"
                   value={form.name}
@@ -578,26 +647,27 @@ export default function AdminProductsPage() {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block font-bold mb-2">قیمت اصلی (تومان) *</label>
+                  <label htmlFor="product-price" className="block font-bold mb-2">قیمت اصلی (تومان){isDraft ? '' : ' *'}</label>
                   <FormattedNumberInput
-                    required
+                    id="product-price"
+                    required={!isDraft}
                     min={1}
                     max={2_147_483_647}
                     className="input-field"
                     value={form.price}
-                    onValueChange={value => setForm({ ...form, price: value })}
+                    onValueChange={value => setForm(previous => ({ ...previous, price: value, ...(value === '' ? { salePrice: '', saleStartsAt: '', saleEndsAt: '' } : {}) }))}
                   />
                 </div>
                 <div>
-                  <label htmlFor="product-category" className="block font-bold mb-2">دسته‌بندی *</label>
+                  <label htmlFor="product-category" className="block font-bold mb-2">دسته‌بندی{isDraft ? '' : ' *'}</label>
                   <EnhancedSelect
                     id="product-category"
-                    required
+                    required={!isDraft}
                     value={form.categoryId}
                     onChange={(e) => setForm({ ...form, categoryId: e.target.value })}
                   >
-                    <option value="" disabled>
-                      انتخاب دسته بندی
+                    <option value="" disabled={!isDraft}>
+                      {isDraft ? 'بدون دسته‌بندی' : 'انتخاب دسته‌بندی'}
                     </option>
                     {categories.map((c) => (
                       <option key={c.id} value={c.id}>
@@ -638,7 +708,7 @@ export default function AdminProductsPage() {
               <fieldset className={productStyles.inventory} disabled={saving || stockConflict}>
                 <legend>موجودی هر سایز و رنگ</legend>
                 <p className={productStyles.hint}>تعداد قابل فروش را برای هر ترکیب جداگانه وارد کن. ترکیب تازه از صفر شروع می‌شود؛ برای کالای بدون رنگ، رنگ‌ها را خالی بگذار.</p>
-                {originalInventory && !originalInventory.configured && <div className={productStyles.allocationNotice}>
+                {originalInventory && !originalInventory.configured && (originalInventory.legacyStock > 0 || !isDraft) && <div className={productStyles.allocationNotice}>
                   <strong>موجودی قبلی هنوز تفکیک نشده است.</strong>
                   <p>{formatPrice(originalInventory.legacyStock)} جفت موجودی قبلی باید بر اساس شمارش واقعی به سایز و رنگ تخصیص داده شود. این مقدار بین ردیف‌ها تقسیم نشده و تا تنظیم موجودی، محصول قابل خرید نیست.</p>
                   {!inventoryTouched && <button type="button" onClick={() => setInventoryTouched(true)}>فعال‌سازی موجودی تفکیکی</button>}
@@ -659,7 +729,7 @@ export default function AdminProductsPage() {
                 <legend>تخفیف مستقیم محصول</legend>
                 <p className={productStyles.hint}>قیمت نهاییِ بعد از تخفیف را وارد کن. با خالی گذاشتن این قیمت، محصول با قیمت اصلی فروخته می‌شود.</p>
                 <div className={productStyles.discountGrid}>
-                  <div><label htmlFor="product-sale-price">قیمت بعد از تخفیف (تومان)</label><FormattedNumberInput id="product-sale-price" className="input-field" min={1} max={2_147_483_647} value={form.salePrice} placeholder="بدون تخفیف" onValueChange={value => setForm({ ...form, salePrice: value, ...(value === '' ? { saleStartsAt: '', saleEndsAt: '' } : {}) })} /></div>
+                  <div><label htmlFor="product-sale-price">قیمت بعد از تخفیف (تومان)</label><FormattedNumberInput id="product-sale-price" className="input-field" min={1} max={2_147_483_647} disabled={!form.price} value={form.salePrice} placeholder="بدون تخفیف" onValueChange={value => setForm({ ...form, salePrice: value, ...(value === '' ? { saleStartsAt: '', saleEndsAt: '' } : {}) })} /></div>
                   <div><label htmlFor="product-sale-start">شروع تخفیف (اختیاری)</label><PersianDatePicker aria-label="شروع تخفیف" id="product-sale-start" includeTime disabled={!form.salePrice || saving} value={form.saleStartsAt} onChange={value => setForm({ ...form, saleStartsAt: value })} /></div>
                   <div><label htmlFor="product-sale-end">پایان تخفیف (اختیاری)</label><PersianDatePicker aria-label="پایان تخفیف" id="product-sale-end" includeTime disabled={!form.salePrice || saving} value={form.saleEndsAt} onChange={value => setForm({ ...form, saleEndsAt: value })} /></div>
                 </div>
@@ -710,37 +780,21 @@ export default function AdminProductsPage() {
                 <span className="font-medium">نمایش در محصولات ویژه صفحه اصلی</span>
               </label>
 
-              {message && (
-                <div
-                  role={message.error ? 'alert' : 'status'}
-                  className={`px-4 py-3 rounded-2xl ${
-                    message.error
-                      ? 'bg-red-50 border border-red-200 text-red-700'
-                      : 'bg-green-50 border border-green-200 text-green-700'
-                  }`}
-                >
-                  {message.text}
-                  {stockConflict && <button type="button" onClick={() => void refreshStock()} disabled={saving} className="btn-outline mt-3 block disabled:opacity-50">تازه‌سازی موجودی</button>}
-                  {priceConflict && <button type="button" onClick={() => void refreshStock(true)} disabled={saving} className="btn-outline mt-3 block disabled:opacity-50">تازه‌سازی قیمت و تخفیف</button>}
-                </div>
-              )}
+              <div className={isDraft ? productStyles.draftFooter : undefined}>
+                {message && (
+                  <div role={message.error ? 'alert' : 'status'} className={`px-4 py-3 rounded-2xl mb-3 ${message.error ? 'bg-red-50 border border-red-200 text-red-700' : 'bg-green-50 border border-green-200 text-green-700'}`}>
+                    {message.text}
+                    {stockConflict && <button type="button" onClick={() => void refreshStock()} disabled={saving} className="btn-outline mt-3 block disabled:opacity-50">تازه‌سازی موجودی</button>}
+                    {priceConflict && <button type="button" onClick={() => void refreshStock(true)} disabled={saving} className="btn-outline mt-3 block disabled:opacity-50">تازه‌سازی قیمت و تخفیف</button>}
+                  </div>
+                )}
 
-              <div className="flex gap-3 pt-2">
-                <button
-                  type="submit"
-                  disabled={saving || stockConflict || priceConflict}
-                  className="btn-primary flex-1 disabled:opacity-50"
-                >
-                  {saving ? 'در حال ذخیره...' : editingId ? 'ذخیره تغییرات' : 'افزودن محصول'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setModalOpen(false)}
-                  disabled={saving}
-                  className="btn-outline flex-1"
-                >
-                  انصراف
-                </button>
+                <div className="flex gap-3 pt-2">
+                  <button type="submit" disabled={saving || stockConflict || priceConflict} className="btn-primary flex-1 disabled:opacity-50">
+                    {saving ? 'در حال ذخیره...' : isDraft ? 'ذخیرهٔ پیش‌نویس' : 'ذخیره تغییرات'}
+                  </button>
+                  <button type="button" onClick={() => setModalOpen(false)} disabled={saving} className="btn-outline flex-1">انصراف</button>
+                </div>
               </div>
             </form>
           </div>

@@ -35,7 +35,7 @@ const request = body => new Request('http://localhost/api', { method: 'POST', he
   await prisma.$transaction(async tx => {
    const category = await tx.category.findFirst({ select: { id: true } }); assert.ok(category)
    const user = await tx.user.create({ data: { email: marker + '@integration.invalid', name: 'خریدار آزمایشی', password: 'not-an-authentication-hash' } }); userId = user.id
-   const product = await tx.product.create({ data: { name: 'Temporary integration fixture', slug: 'fixture-' + marker, description: '', price: 1000, images: [], categoryId: category.id, sizes: [38], colors: ['کرم'], stock: 0, specifications: [{ name: 'جنس رویه', value: 'ورنی' }] } }); productId = product.id
+   const product = await tx.product.create({ data: { name: 'Temporary integration fixture', slug: 'fixture-' + marker, description: '', price: 1000, status: 'PUBLISHED', images: [], categoryId: category.id, sizes: [38], colors: ['کرم'], stock: 0, specifications: [{ name: 'جنس رویه', value: 'ورنی' }] } }); productId = product.id
    const publicFile = 'src/app/api/products/[id]/reviews/route.ts'
    const customer = handlers(publicFile, tx, { user: { id: user.id, role: 'USER' } })
    const anonymous = handlers(publicFile, tx, null)

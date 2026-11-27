@@ -367,18 +367,26 @@ test('Valid numeric form values normalize without turning false into true', asyn
   assert.equal(written.featured, false)
   assert.deepEqual(Array.from(written.sizes), [40, 41])
   assert.deepEqual(Array.from(written.colors), ['black'])
-  assert.equal(written.images.length, 1)
+  assert.equal(written.images.length, 0)
   const saved = await response.json()
+  assert.equal(saved.status, 'DRAFT')
   assert.equal(saved.stock, 2)
   assert.equal(saved.inventoryConfigured, true)
   assert.deepEqual(saved.variants.map(row => row.stock), [2, 0])
 })
 
-test('New products require explicit complete variant rows rather than an aggregate stock', async () => {
+test('Drafts may postpone inventory, but submitted variants must form a complete matrix', async () => {
   const { handlers: create } = load('src/app/api/products/route.ts')
   assert.equal((await create.POST(request({ code: 'TEST-100', name: 'Name', price: 100, categoryId: 'cat', stock: 1, sizes: [] }))).status, 400)
-  assert.equal((await create.POST(request({ code: 'TEST-100', name: 'Name', price: 100, categoryId: 'cat', sizes: [42], colors: [] }))).status, 400)
   assert.equal((await create.POST(request({ code: 'TEST-100', name: 'Name', price: 100, categoryId: 'cat', sizes: [42], colors: ['black'], variants: [] }))).status, 400)
+  const inventory = memoryInventory({ products: [] })
+  const { handlers } = load('src/app/api/products/route.ts', { prisma: inventory.prisma })
+  const response = await handlers.POST(request({ code: 'DRAFT-100', name: 'Name', sizes: [42] }))
+  assert.equal(response.status, 201)
+  const draft = await response.json()
+  assert.equal(draft.inventoryConfigured, false)
+  assert.equal(draft.stock, 0)
+  assert.deepEqual(draft.sizes, [42])
 })
 
 test('Product sale creation rejects invalid money and calendar schedules before writing', async () => {

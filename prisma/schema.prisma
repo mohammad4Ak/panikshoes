@@ -173,15 +173,16 @@ model Product {
   name        String
   slug        String      @unique
   description String
-  price       Int
+  price       Int?
+  status      ProductStatus @default(DRAFT)
   salePrice   Int?
   saleStartsAt DateTime?
   saleEndsAt  DateTime?
   // Independent from stock/view updates; guards previews against price ABA.
   pricingVersion Int @default(0)
   images      String[]
-  category    Category    @relation(fields: [categoryId], references: [id])
-  categoryId  String
+  category    Category?   @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  categoryId  String?
   type        ShoeType?
   sizes       Int[]
   colors      String[]
@@ -198,6 +199,14 @@ model Product {
   orderItems  OrderItem[]
   createdAt   DateTime    @default(now())
   updatedAt   DateTime    @updatedAt
+
+  @@index([status, createdAt])
+}
+
+enum ProductStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
 }
 
 // Immutable price-change snapshots intentionally have no Product/User foreign
