@@ -1,4 +1,8 @@
 import type { Prisma } from '@prisma/client'
+import {
+  RECORDED_SALES_PAYMENT_METHODS, SALES_CHANNEL_LABELS, SALES_PAYMENT_METHOD_LABELS, salesChannelLabel,
+  type SalesChannel, type SalesPaymentMethod,
+} from './sales-channel'
 
 export const SALES_TIME_ZONE = 'Asia/Tehran'
 export const MAX_REPORT_DAYS = 366
@@ -16,6 +20,7 @@ export const orderStatusLabels = {
 export type SalesOrderStatus = keyof typeof orderStatusLabels
 export type SalesPaymentClass = 'paid' | 'unpaid' | 'paid_cancelled' | 'unpaid_cancelled'
 export type SalesRangePreset = '7d' | '30d' | '90d' | 'month' | 'custom'
+export type SalesChannelFilter = 'all' | SalesChannel
 
 export const paymentClassLabels: Record<SalesPaymentClass, string> = {
   paid: 'پرداخت تأییدشده',
@@ -57,7 +62,12 @@ export interface SalesOrder {
   status: SalesOrderStatus
   verified: boolean
   items: { productId: string; quantity: number; price: number; originalPrice?: number | null; couponDiscount?: number; product: { name: string } }[]
-  user?: { name: string }
+  user?: { name: string } | null
+  recipientName?: string | null
+  salesChannel?: SalesChannel
+  salesPlatform?: string | null
+  paymentMethod?: string | null
+  invoice?: { id: number; issuedAt: Date } | null
 }
 
 export interface FinancialSummary {
@@ -99,6 +109,8 @@ export interface SalesReport {
 export interface SalesLedgerFilters {
   payment: 'all' | SalesPaymentClass
   status: 'all' | SalesOrderStatus
+  channel: SalesChannelFilter
+  method: 'all' | SalesPaymentMethod
   page: number
   pageSize: 25 | 50 | 100
 }
@@ -107,6 +119,10 @@ export interface SalesLedgerRow {
   id: string
   createdAt: string
   customerName: string
+  salesChannel: SalesChannel
+  salesPlatform: string | null
+  paymentMethod: string | null
+  invoice: { id: number; issuedAt: string } | null
   status: SalesOrderStatus
   verified: boolean
   classification: SalesPaymentClass
@@ -124,7 +140,7 @@ export interface SalesLedgerRow {
 
 export interface SalesLedgerReport {
   range: SalesRange
-  filters: Pick<SalesLedgerFilters, 'payment' | 'status'>
+  filters: Pick<SalesLedgerFilters, 'payment' | 'status' | 'channel' | 'method'>
   orders: SalesLedgerRow[]
   pagination: { page: number; pageSize: number; total: number; pages: number }
 }
@@ -167,6 +183,14 @@ function startOfLocalDay(day: string): Date {
 function singleParam(params: URLSearchParams, name: string): string | null {
   if (params.getAll(name).length > 1) throw new SalesReportValidationError('فیلتر تکراری معتبر نیست')
   return params.get(name)
+}
+
+export function parseSalesChannelFilter(params: URLSearchParams): SalesChannelFilter {
+  const channel = singleParam(params, 'channel') ?? 'all'
+  if (channel !== 'all' && !Object.hasOwn(SALES_CHANNEL_LABELS, channel)) {
+    throw new SalesReportValidationError('کانال فروش معتبر نیست')
+  }
+  return channel as SalesChannelFilter
 }
 
 export function parseSalesRange(params: URLSearchParams, now = new Date()): ResolvedSalesRange {
@@ -359,6 +383,8 @@ export function buildSalesReport(
 export function parseLedgerFilters(params: URLSearchParams): SalesLedgerFilters {
   const payment = singleParam(params, 'payment') ?? 'all'
   const status = singleParam(params, 'status') ?? 'all'
+  const channel = parseSalesChannelFilter(params)
+  const method = singleParam(params, 'method') ?? 'all'
   const pageInput = singleParam(params, 'page') ?? '1'
   const sizeInput = singleParam(params, 'pageSize') ?? '25'
   if (payment !== 'all' && !Object.hasOwn(paymentClassLabels, payment)) {
@@ -367,16 +393,31 @@ export function parseLedgerFilters(params: URLSearchParams): SalesLedgerFilters 
   if (status !== 'all' && !Object.hasOwn(orderStatusLabels, status)) {
     throw new SalesReportValidationError('فیلتر وضعیت سفارش معتبر نیست')
   }
+  if (method !== 'all' && !Object.hasOwn(SALES_PAYMENT_METHOD_LABELS, method)) {
+    throw new SalesReportValidationError('روش پرداخت معتبر نیست')
+  }
   if (!/^\d+$/.test(pageInput) || !Number.isSafeInteger(Number(pageInput)) || Number(pageInput) < 1 || Number(pageInput) > 1_000_000) {
     throw new SalesReportValidationError('شمارهٔ صفحه معتبر نیست')
   }
   if (!['25', '50', '100'].includes(sizeInput)) throw new SalesReportValidationError('اندازهٔ صفحه معتبر نیست')
-  return { payment: payment as SalesLedgerFilters['payment'], status: status as SalesLedgerFilters['status'], page: Number(pageInput), pageSize: Number(sizeInput) as SalesLedgerFilters['pageSize'] }
+  return {
+    payment: payment as SalesLedgerFilters['payment'], status: status as SalesLedgerFilters['status'],
+    channel, method: method as SalesLedgerFilters['method'],
+    page: Number(pageInput), pageSize: Number(sizeInput) as SalesLedgerFilters['pageSize'],
+  }
 }
 
 export function salesLedgerWhere(range: ResolvedSalesRange, filters: SalesLedgerFilters): Prisma.OrderWhereInput {
   const conditions: Prisma.OrderWhereInput[] = [{ createdAt: { gte: range.start, lt: range.end } }]
+  if (filters.channel !== 'all') conditions.push({ salesChannel: filters.channel })
   if (filters.status !== 'all') conditions.push({ status: filters.status })
+  if (filters.method === 'bank_transfer') {
+    conditions.push({ paymentMethod: { in: ['bank_transfer', 'manual_bank_transfer'] } })
+  } else if (filters.method === 'unknown') {
+    conditions.push({ OR: [{ paymentMethod: null }, { paymentMethod: { notIn: RECORDED_SALES_PAYMENT_METHODS } }] })
+  } else if (filters.method !== 'all') {
+    conditions.push({ paymentMethod: filters.method })
+  }
   if (filters.payment !== 'all') {
     conditions.push({
       verified: filters.payment === 'paid' || filters.payment === 'paid_cancelled',
@@ -388,7 +429,10 @@ export function salesLedgerWhere(range: ResolvedSalesRange, filters: SalesLedger
 
 export function buildSalesLedgerRow(order: SalesOrder): SalesLedgerRow {
   return {
-    id: order.id, createdAt: order.createdAt.toISOString(), customerName: order.user?.name ?? 'نام ثبت نشده',
+    id: order.id, createdAt: order.createdAt.toISOString(), customerName: order.user?.name ?? order.recipientName ?? 'نام ثبت نشده',
+    salesChannel: order.salesChannel ?? 'ONLINE', salesPlatform: order.salesPlatform ?? null,
+    paymentMethod: order.paymentMethod ?? null,
+    invoice: order.invoice ? { id: order.invoice.id, issuedAt: order.invoice.issuedAt.toISOString() } : null,
     status: order.status, verified: order.verified, classification: classifyPayment(order),
     merchandise: order.total - order.shippingCost, shipping: order.shippingCost, total: order.total,
     subtotal: order.subtotal ?? order.total - order.shippingCost + (order.productDiscount ?? 0) + (order.couponDiscount ?? 0),
@@ -409,7 +453,7 @@ export function salesLedgerCsv(rows: SalesLedgerRow[]): string {
   const timeFormatter = new Intl.DateTimeFormat('en-GB', {
     timeZone: SALES_TIME_ZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   })
-  const headers = ['شناسه سفارش', 'تاریخ ثبت (تهران، میلادی)', 'نام مشتری', 'وضعیت سفارش', 'وضعیت پرداخت', 'تعداد جفت', 'فروش خالص کالا (تومان)', 'ارسال دریافتی (تومان)', 'مبلغ سفارش (تومان)', 'روش ارسال', 'جمع اولیه کالا (تومان)', 'تخفیف محصول (تومان)', 'تخفیف کد (تومان)', 'جمع تخفیف (تومان)', 'کد تخفیف']
+  const headers = ['شناسه سفارش', 'تاریخ ثبت (تهران، میلادی)', 'نام مشتری', 'وضعیت سفارش', 'وضعیت پرداخت', 'تعداد جفت', 'فروش خالص کالا (تومان)', 'ارسال دریافتی (تومان)', 'مبلغ سفارش (تومان)', 'روش ارسال', 'جمع اولیه کالا (تومان)', 'تخفیف محصول (تومان)', 'تخفیف کد (تومان)', 'جمع تخفیف (تومان)', 'کد تخفیف', 'کانال فروش']
   const lines = [headers.map(csvCell).join(',')]
   for (const row of rows) {
     const date = new Date(row.createdAt)
@@ -418,6 +462,7 @@ export function salesLedgerCsv(rows: SalesLedgerRow[]): string {
       orderStatusLabels[row.status], paymentClassLabels[row.classification], row.units,
       row.merchandise, row.shipping, row.total, row.shippingMethodName,
       row.subtotal, row.productDiscount, row.couponDiscount, row.discounts, row.couponCode ?? '',
+      salesChannelLabel(row.salesChannel, row.salesPlatform),
     ].map(csvCell).join(','))
   }
   return `\uFEFF${lines.join('\r\n')}\r\n`

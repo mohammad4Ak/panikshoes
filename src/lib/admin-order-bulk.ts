@@ -14,6 +14,7 @@ const CONFIRM_BUDGET = 45_000
 const FILTER_KEYS = new Set(['q', 'status', 'payment', 'range', 'from', 'to'])
 const previewSelect = {
   id: true, status: true, paymentMethod: true, paymentStatus: true, verified: true, updatedAt: true,
+  salesChannel: true,
   invoice: { select: { id: true } },
 } satisfies Prisma.OrderSelect
 

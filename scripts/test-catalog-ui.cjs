@@ -14,6 +14,8 @@ const bulkOrderContract = { exports: {} }
 vm.runInNewContext(transformSync(readFileSync(path.join(__dirname, '../src/lib/admin-order-bulk-contract.ts'), 'utf8'), { loader: 'ts', format: 'cjs', target: 'es2022' }).code, { module: bulkOrderContract })
 const bulkPriceContract = { exports: {} }
 vm.runInNewContext(transformSync(readFileSync(path.join(__dirname, '../src/lib/product-price-bulk-contract.ts'), 'utf8'), { loader: 'ts', format: 'cjs', target: 'es2022' }).code, { module: bulkPriceContract })
+const salesChannelModule = { exports: {} }
+vm.runInNewContext(transformSync(readFileSync(path.join(__dirname, '../src/lib/sales-channel.ts'), 'utf8'), { loader: 'ts', format: 'cjs', target: 'es2022' }).code, { module: salesChannelModule })
 
 // Execute the real page handlers with hook and fetch doubles. No server or DB is contacted.
 const shoe = { id: 'shoe-1', code: 'PANIK-00622', name: 'کفش آدیداس', slug: 'adidas-ultra', description: 'Lightweight trail runner', price: 100000, images: [], stock: 5, inventoryConfigured: true, inventoryVersion: 1, variants: [{ id: 'variant-1', size: 42, color: 'سبز', stock: 5, isActive: true }], sizes: [42], colors: ['سبز'], featured: false, categoryId: 'cat-1', category: { name: 'کتانی' } }
@@ -121,6 +123,7 @@ function page(file = 'src/app/(shop)/products/page.tsx', { queues = {}, search =
     '@/lib/customer-contact': contactModule.exports,
     '@/lib/admin-order-bulk-contract': bulkOrderContract.exports,
     '@/lib/product-price-bulk-contract': bulkPriceContract.exports,
+    '@/lib/sales-channel': salesChannelModule.exports,
     '@/lib/session-actions': { signOutWithSessionLock: async () => {} },
     '@/components/shop/commerce.module.css': css,
     '@/components/admin/admin.module.css': css,
@@ -685,6 +688,20 @@ test('Order search debounces edits and sends only the latest query to the server
   assert.equal(query.get('q'), 'کتانی')
   assert.equal(query.get('page'), '1')
   assert.equal(search().props.value, 'کتانی')
+  app.unmount()
+})
+
+test('A sale details link searches for the order and opens the matching row', async () => {
+  const row = order({ id: 'manual-sale-order', salesChannel: 'IN_PERSON', user: null })
+  const app = page(ordersFile, { search: '?orderId=' + row.id, queues: {
+    '/api/admin/orders': [response(orderReport([])), response(orderReport([row]))],
+  } })
+  await settle(); app.render()
+  await settle(); app.render()
+  const query = new URL(app.requests.at(-1).url, 'http://localhost').searchParams
+  assert.equal(query.get('q'), row.id)
+  assert.ok(find(app, node => node.type === 'button' && node.props.className?.includes('detailsButton') && node.props['aria-expanded'] === true))
+  assert.equal(find(app, node => node.type === 'InvoiceDownload').props.orderId, row.id)
   app.unmount()
 })
 

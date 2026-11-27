@@ -100,7 +100,7 @@ function harness(orders = [fixture('one')], options = {}) {
     '@/lib/site-settings': { readSiteSettings: async () => ({ storeName: 'پانیک' }) },
     '@/lib/coupons': load('src/lib/coupons.ts'),
     '@/lib/payment-contract': load('src/lib/payment-contract.ts'),
-    '@/lib/sales-report': load('src/lib/sales-report.ts'),
+    '@/lib/sales-report': load('src/lib/sales-report.ts', { './sales-channel': load('src/lib/sales-channel.ts') }),
     '@/lib/api-input': load('src/lib/api-input.ts', { 'next/server': { NextResponse: Response } }),
     '@/lib/admin-order-bulk-contract': load('src/lib/admin-order-bulk-contract.ts'),
   }

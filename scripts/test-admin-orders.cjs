@@ -22,7 +22,7 @@ function load(relativePath, dependencies = {}, globals = {}) {
   return context.module.exports
 }
 
-const reports = load('src/lib/sales-report.ts')
+const reports = load('src/lib/sales-report.ts', { './sales-channel': load('src/lib/sales-channel.ts') })
 const contract = load('src/lib/payment-contract.ts')
 const helpers = load('src/lib/admin-orders.ts', {
   '@/lib/sales-report': reports, '@/lib/payment-contract': contract,

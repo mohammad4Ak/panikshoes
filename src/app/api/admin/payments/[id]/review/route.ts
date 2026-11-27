@@ -50,7 +50,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       if (claimed.count !== 1) throw new PaymentError('این پرداخت هم‌زمان بررسی شده است؛ صفحه را تازه کنید.')
       if (approved && late) {
         await reserveInventory(tx, order.items, { allowLegacy: true, context: { orderId: id, actorId: session.user.id, actorName: session.user.name || undefined, note: 'رزرو مجدد پس از تأیید رسید دیرهنگام' } })
-        if (order.couponId) await reacquireCouponReservation(tx, id, order.userId, new Date())
+        if (order.couponId && order.userId) await reacquireCouponReservation(tx, id, order.userId, new Date())
       }
       const reviewedAt = new Date()
       const reviewed = await tx.paymentReceipt.updateMany({ where: { id: receipt.id, orderId: id, status: 'PENDING' }, data: {

@@ -38,7 +38,7 @@ export interface InvoiceSnapshot {
 interface InvoiceOrder {
   id: string
   createdAt: Date | string
-  user: { name: string; email: string | null }
+  user: { name: string; email: string | null } | null
   recipientName: string | null
   address: string
   phone: string
@@ -72,6 +72,7 @@ export function formatInvoiceNumber(invoice: InvoiceMetadata): string {
 }
 
 export function buildInvoiceSnapshot(order: InvoiceOrder, sellerName = 'کفش لند'): InvoiceSnapshot {
+  const buyerName = order.user?.name ?? order.recipientName ?? 'خریدار مهمان'
   const hasDiscountSnapshot = order.subtotal != null || (order.productDiscount ?? 0) > 0 || (order.couponDiscount ?? 0) > 0
   const items = order.items.map((item) => ({
     productId: item.productId,
@@ -90,9 +91,9 @@ export function buildInvoiceSnapshot(order: InvoiceOrder, sellerName = 'کفش �
   return {
     schemaVersion: 1,
     seller: { name: sellerName },
-    buyer: { name: order.user.name, email: order.user.email ?? '' },
+    buyer: { name: buyerName, email: order.user?.email ?? '' },
     recipient: {
-      name: order.recipientName ?? order.user.name,
+      name: order.recipientName ?? buyerName,
       address: order.address,
       phone: order.phone,
     },

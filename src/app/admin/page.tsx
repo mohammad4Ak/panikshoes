@@ -13,6 +13,7 @@ import {
 import { formatPrice, toPersianDigits } from '@/lib/utils'
 import PersianDatePicker from '@/components/ui/PersianDatePicker'
 import EnhancedSelect from '@/components/ui/EnhancedSelect'
+import { SALES_CHANNEL_LABELS, salesChannelLabel } from '@/lib/sales-channel'
 import type { SalesLedgerReport, SalesReport } from '@/lib/sales-report'
 import styles from './dashboard.module.css'
 
@@ -266,6 +267,7 @@ export default function AdminDashboard() {
   const [draft, setDraft] = useState({ from: '', to: '' })
   const [customMode, setCustomMode] = useState(false)
   const [dateError, setDateError] = useState('')
+  const [channel, setChannel] = useState('all')
   const [payment, setPayment] = useState('all')
   const [status, setStatus] = useState('all')
   const [page, setPage] = useState(1)
@@ -274,13 +276,13 @@ export default function AdminDashboard() {
   const [exporting, setExporting] = useState(false)
   const [exportError, setExportError] = useState('')
 
-  const rangeParams = new URLSearchParams({ range: range.preset })
+  const rangeParams = new URLSearchParams({ range: range.preset, channel })
   if (range.preset === 'custom') { rangeParams.set('from', range.from); rangeParams.set('to', range.to) }
   const rangeQuery = rangeParams.toString()
   const report = useReport<SalesReport>(`/api/admin/stats?${rangeQuery}`, revision)
   const data = report.data
   const ledgerParams = new URLSearchParams(data
-    ? { range: 'custom', from: data.range.from, to: data.range.to }
+    ? { range: 'custom', from: data.range.from, to: data.range.to, channel }
     : undefined)
   ledgerParams.set('payment', payment)
   ledgerParams.set('status', status)
@@ -345,7 +347,7 @@ export default function AdminDashboard() {
         <div><span className={styles.eyebrow}>گزارش‌های مالی فروشگاه</span><h1>فروش و دریافت‌ها</h1><p>پرداخت‌های تأییدشده، مبلغ ارسال و ریز سفارش‌ها را در یک بازه بررسی کن.</p></div>
         <Link href="/admin/orders" className={styles.headerAction}>مدیریت سفارش‌ها<ArrowLeft size={15} aria-hidden="true" /></Link>
       </header>
-      <section className={styles.filterPanel} aria-label="انتخاب بازهٔ گزارش">
+      <section className={styles.filterPanel} aria-label="فیلترهای گزارش فروش">
         <div className={styles.filterTop}>
           <span className={styles.filterTitle}><CalendarDays size={17} aria-hidden="true" />بازهٔ گزارش</span>
           <div className={styles.presets}>{presets.map((preset) => (
@@ -358,9 +360,18 @@ export default function AdminDashboard() {
           <button type="submit" className={styles.applyButton}>نمایش گزارش</button>
           <p className={styles.rangeCaption} id="date-picker-note">تاریخ‌ها شمسی هستند؛ بازهٔ گزارش بر اساس ساعت تهران محاسبه می‌شود.</p>
         </form>}
-        <div className={styles.dateRow}><p className={styles.rangeCaption} aria-live="polite">
-          {data ? <><strong>{formatDate(data.range.from)} تا {formatDate(data.range.to)}</strong>مقایسه با {formatDate(data.previousRange.from)} تا {formatDate(data.previousRange.to)} · ساعت تهران</> : report.loading ? 'در حال دریافت بازهٔ گزارش…' : 'بازهٔ گزارش در دسترس نیست'}
-        </p></div>
+        <div className={styles.dateRow}>
+          <label className={styles.ledgerFilter} htmlFor="dashboard-sales-channel">
+            <span>کانال فروش</span>
+            <EnhancedSelect id="dashboard-sales-channel" nativeAppearance value={channel} onChange={(event) => { setChannel(event.target.value); setPage(1); setExportError('') }}>
+              <option value="all">همهٔ کانال‌ها</option>
+              {Object.entries(SALES_CHANNEL_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </EnhancedSelect>
+          </label>
+          <p className={styles.rangeCaption} aria-live="polite">
+            {data ? <><strong>{formatDate(data.range.from)} تا {formatDate(data.range.to)}</strong>مقایسه با {formatDate(data.previousRange.from)} تا {formatDate(data.previousRange.to)} · ساعت تهران</> : report.loading ? 'در حال دریافت بازهٔ گزارش…' : 'بازهٔ گزارش در دسترس نیست'}
+          </p>
+        </div>
         {dateError && <p className={styles.filterError} role="alert">{dateError}</p>}
       </section>
       {report.error ? <ErrorPanel message={report.error} onRetry={() => setRevision((value) => value + 1)} /> : report.loading ? (
@@ -382,9 +393,13 @@ export default function AdminDashboard() {
         {exportError && <p className={styles.filterError} role="alert">{exportError}</p>}
         {report.loading ? <p className={styles.loadingText} role="status">ابتدا بازهٔ گزارش آماده می‌شود…</p> : report.error ? <Empty title="ریز سفارش‌ها تا دریافت گزارش بازه در دسترس نیست">با تلاش دوباره برای گزارش، ریز سفارش‌ها نیز دریافت می‌شود.</Empty> : ledger.loading ? <p className={styles.loadingText} role="status">در حال دریافت ریز سفارش‌ها…</p> : ledger.error ? <ErrorPanel message={ledger.error} onRetry={() => setLedgerRevision((value) => value + 1)} /> : ledger.data?.orders.length ? <>
           <div className={styles.tableWrap}><table className={`${styles.table} ${styles.ledgerTable}`}>
-            <thead><tr><th scope="col">سفارش / مشتری</th><th scope="col">تاریخ ثبت</th><th scope="col">فروش خالص کالا</th><th scope="col">تخفیف‌ها</th><th scope="col">ارسال</th><th scope="col">مجموع</th><th scope="col">پرداخت</th><th scope="col">وضعیت سفارش</th></tr></thead>
+            <thead><tr><th scope="col">سفارش / مشتری / کانال</th><th scope="col">تاریخ ثبت</th><th scope="col">فروش خالص کالا</th><th scope="col">تخفیف‌ها</th><th scope="col">ارسال</th><th scope="col">مجموع</th><th scope="col">پرداخت</th><th scope="col">وضعیت سفارش</th></tr></thead>
             <tbody>{ledger.data.orders.map((order) => <tr key={order.id}>
-              <td><span className={styles.orderId} title={order.id}>#{order.id.slice(-8)}</span><span className={styles.customerName}>{order.customerName || 'بدون نام'}</span></td>
+              <td>
+                <span className={styles.orderId} title={order.id}>#{order.id.slice(-8)}</span>
+                <span className={styles.customerName}>{order.customerName || 'بدون نام'}</span>
+                <small className={styles.channelName} dir="auto">{salesChannelLabel(order.salesChannel, order.salesPlatform)}</small>
+              </td>
               <td className={styles.dateCell}>{formatDate(order.createdAt)}<br />{toPersianDigits(order.units)} جفت</td>
               <td className={styles.moneyCell}>{formatPrice(order.merchandise)}</td>
               <td>{formatPrice(order.discounts)}<small className={styles.shippingCount} style={{ display: 'block' }}>محصول: {formatPrice(order.productDiscount)} · کد: {formatPrice(order.couponDiscount)}</small>{order.couponCode && <bdi className={styles.shippingCount} style={{ display: 'block' }}>{order.couponCode}</bdi>}</td>
@@ -405,7 +420,7 @@ export default function AdminDashboard() {
             <p>{toPersianDigits(ledger.data.pagination.total)} سفارش مطابق این فیلترها موجود است.</p>
             <button className={styles.retryButton} onClick={() => setPage(Math.max(1, ledger.data!.pagination.pages))}>بازگشت به آخرین صفحهٔ موجود</button>
           </div>
-        ) : <Empty title="سفارشی مطابق این فیلترها نیست">بازهٔ زمانی یا وضعیت پرداخت را تغییر بده.</Empty>}
+        ) : <Empty title="سفارشی مطابق این فیلترها نیست">بازه یا فیلترهای گزارش را تغییر بده.</Empty>}
       </section>
       {data && <p className={styles.footnote}>{data.notes.join(' ')}<br />آخرین محاسبه: {formatDate(data.generatedAt)}، {new Intl.DateTimeFormat('fa-IR', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Tehran' }).format(new Date(data.generatedAt))} · {toPersianDigits(data.catalog.products)} محصول و {toPersianDigits(data.catalog.users)} کاربر در فروشگاه</p>}
     </div>

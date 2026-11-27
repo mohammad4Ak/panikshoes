@@ -8,6 +8,7 @@ import {
   Package,
   Tags,
   ShoppingBag,
+  ShoppingCart,
   Users,
   Store,
   LogOut,
@@ -40,6 +41,7 @@ const overviewNav = [
 
 const adminNavGroups = [
   { id: 'sales', label: 'فروش و سفارش‌ها', Icon: ShoppingBag, items: [
+    { href: '/admin/sales', label: 'فروش‌ها', Icon: ShoppingCart },
     { href: '/admin/orders', label: 'سفارش‌ها', Icon: ShoppingBag },
     { href: '/admin/payments', label: 'بررسی پرداخت‌ها', Icon: ReceiptText },
     { href: '/admin/shipments', label: 'رهگیری مرسوله‌ها', Icon: PackageCheck },

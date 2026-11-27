@@ -5,6 +5,10 @@ const vm = require('node:vm')
 const { test } = require('node:test')
 const { transformSync } = require('esbuild')
 
+const salesChannel = { exports: {} }
+const salesChannelSource = readFileSync(path.join(__dirname, '../src/lib/sales-channel.ts'), 'utf8')
+vm.runInNewContext(transformSync(salesChannelSource, { loader: 'ts', format: 'cjs', target: 'es2022' }).code, { module: salesChannel })
+
 // Exercise dashboard range state with the shared picker's public contract.
 // Calendar conversion itself is covered by the shared date-control suite.
 function dashboard() {
@@ -34,6 +38,7 @@ function dashboard() {
     'lucide-react': new Proxy({}, { get: (_, key) => key }),
     recharts: new Proxy({}, { get: (_, key) => key }),
     '@/lib/utils': { formatPrice: String, toPersianDigits: String },
+    '@/lib/sales-channel': salesChannel.exports,
     '@/components/ui/PersianDatePicker': { __esModule: true, default: 'PersianDatePicker' },
     '@/components/ui/EnhancedSelect': { __esModule: true, default: 'select' },
   }
@@ -88,7 +93,14 @@ test('Dashboard uses Persian date controls while its report query retains Gregor
   assert.equal(query.get('range'), 'custom')
   assert.equal(query.get('from'), '2026-10-15')
   assert.equal(query.get('to'), '2026-10-21')
+  assert.equal(query.get('channel'), 'all')
   assert.equal(app.requests[0].signal.aborted, true)
+  find(app, node => node.props.id === 'dashboard-sales-channel').props.onChange({ target: { value: 'INSTAGRAM' } })
+  app.render()
+  const filtered = new URL(app.requests.at(-1).url, 'http://localhost').searchParams
+  assert.equal(filtered.get('channel'), 'INSTAGRAM')
+  assert.equal(filtered.get('from'), '2026-10-15')
+  assert.equal(filtered.get('to'), '2026-10-21')
   app.unmount()
 })
 

@@ -21,6 +21,7 @@ const deferred = () => {
 const receipt = { id: 'receipt-1', createdAt: '2026-10-01T10:00:00Z', status: 'PENDING', payerCardLast4: '1234', transferReference: '12345', reviewNote: null, reviewedAt: null, isLate: false }
 const order = {
   id: 'order-1', total: 120000, status: 'PENDING', paymentMethod: 'bank_transfer', paymentStatus: 'AWAITING_REVIEW', verified: false,
+  salesChannel: 'ONLINE', salesPlatform: null,
   paymentExpiresAt: null, paymentCardNumber: '6037997512345670', paymentCardholderName: 'فروشگاه', paymentBankName: 'ملی',
   createdAt: '2026-10-01T09:00:00Z', phone: '09123456789', recipientName: 'خریدار', address: 'تهران', shippingMethodName: 'پست', shippingCost: 0,
   user: { name: 'خریدار', email: 'customer@example.test' }, receipts: [receipt], _count: { receipts: 1 }, invoice: null,
@@ -78,6 +79,8 @@ function componentApp(file, queues = {}, href = 'https://shop.example.test/admin
   vm.runInNewContext(source('src/lib/payment-contract.ts'), { module: contract })
   const bulkContract = { exports: {} }
   vm.runInNewContext(source('src/lib/admin-order-bulk-contract.ts'), { module: bulkContract })
+  const salesChannel = { exports: {} }
+  vm.runInNewContext(source('src/lib/sales-channel.ts'), { module: salesChannel })
   const dependencies = {
     react, 'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
     'lucide-react': new Proxy({}, { get: (_, name) => name }),
@@ -85,6 +88,7 @@ function componentApp(file, queues = {}, href = 'https://shop.example.test/admin
     '@/lib/utils': { formatPrice: String },
     '@/lib/payment-contract': contract.exports,
     '@/lib/admin-order-bulk-contract': bulkContract.exports,
+    '@/lib/sales-channel': salesChannel.exports,
     '@/components/shop/InvoiceDownload': { __esModule: true, default: 'InvoiceDownload' },
     '@/components/admin/OrderDocumentsPrint': { __esModule: true, default: 'OrderDocumentsPrint' },
     '@/components/ui/PersianDatePicker': { __esModule: true, default: 'PersianDatePicker' },

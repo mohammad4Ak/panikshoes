@@ -3,11 +3,21 @@ import bcrypt from 'bcryptjs'
 
 const prisma = new PrismaClient()
 
+function requiredSeedPassword(name: string) {
+  const password = process.env[name]
+  if (!password || password.trim().length < 8 || Buffer.byteLength(password, 'utf8') > 72) {
+    throw new Error(`${name} must be set to a password of at least 8 characters and at most 72 UTF-8 bytes.`)
+  }
+  return password
+}
+
 async function main() {
+  const adminPassword = requiredSeedPassword('SEED_ADMIN_PASSWORD')
+  const customerPassword = requiredSeedPassword('SEED_CUSTOMER_PASSWORD')
   console.log('🌱 Seeding database...')
 
   // Create admin user
-  const hashedPassword = await bcrypt.hash('admin123', 10)
+  const hashedPassword = await bcrypt.hash(adminPassword, 10)
   const admin = await prisma.user.upsert({
     where: { email: 'admin@shoeland.ir' },
     update: {},
@@ -22,7 +32,7 @@ async function main() {
   console.log('✅ Admin user created:', admin.email)
 
   // Create test user
-  const userPassword = await bcrypt.hash('user123', 10)
+  const userPassword = await bcrypt.hash(customerPassword, 10)
   const user = await prisma.user.upsert({
     where: { email: 'user@test.com' },
     update: {},

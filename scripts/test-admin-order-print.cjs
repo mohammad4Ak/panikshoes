@@ -20,7 +20,7 @@ class TestDate extends Date { constructor(...args) { super(...(args.length ? arg
 const deps = {
   'next/server': { NextResponse: Response },
   '@/lib/payment-contract': load('src/lib/payment-contract.ts'),
-  '@/lib/sales-report': load('src/lib/sales-report.ts'),
+  '@/lib/sales-report': load('src/lib/sales-report.ts', { './sales-channel': load('src/lib/sales-channel.ts') }),
   '@/lib/customer-contact': load('src/lib/customer-contact.ts'),
   '@/lib/invoice': load('src/lib/invoice.ts'),
   '@/lib/admin-order-print-contract': load('src/lib/admin-order-print-contract.ts'),

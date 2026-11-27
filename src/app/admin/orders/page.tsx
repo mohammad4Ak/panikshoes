@@ -6,6 +6,7 @@ import { Trash2, ChevronDown, Search, SlidersHorizontal, RefreshCw, ArrowLeft, A
 import { formatPrice } from '@/lib/utils'
 import type { InvoiceMetadata } from '@/lib/invoice'
 import type { AdminOrdersDashboard, AdminOrdersPagination } from '@/lib/admin-orders'
+import { MANUAL_PAYMENT_LABELS, salesChannelLabel, type ManualPaymentMethod, type SalesChannel } from '@/lib/sales-channel'
 import { ADMIN_ORDER_BULK_LIMIT, ADMIN_ORDER_BULK_BATCH_SIZE, type AdminOrderBulkPreviewRow, type AdminOrderBulkResult } from '@/lib/admin-order-bulk-contract'
 import InvoiceDownload from '@/components/shop/InvoiceDownload'
 import OrderDocumentsPrint, { type OrderDocumentsMode } from '@/components/admin/OrderDocumentsPrint'
@@ -27,6 +28,8 @@ interface Order {
   verified: boolean
   paymentMethod?: string | null
   paymentStatus?: string
+  salesChannel?: SalesChannel
+  salesPlatform?: string | null
   receipts?: { id: string }[]
   _count?: { receipts: number }
   recipientName: string | null
@@ -37,7 +40,7 @@ interface Order {
   trackingRecordedAt?: string | null
   createdAt: string
   invoice?: InvoiceMetadata | null
-  user: { name: string; email: string | null }
+  user: { name: string; email: string | null } | null
   items: { id: string; quantity: number; size: number; color: string; price: number; originalPrice?: number | null; couponDiscount?: number; productName?: string | null; product: { name: string } }[]
 }
 
@@ -57,6 +60,7 @@ const choicesFor = (order: Order) => {
     if (order.paymentStatus === 'AWAITING_REVIEW') return [status]
     return status === 'CANCELLED' ? ['CANCELLED'] : [status, 'CANCELLED'].filter((value, index, values) => values.indexOf(value) === index)
   }
+  if (order.salesChannel && order.salesChannel !== 'ONLINE' && status === 'PROCESSING') return ['PROCESSING', 'SHIPPED', 'DELIVERED']
   return status === 'DELIVERED' ? ['DELIVERED']
   : status === 'SHIPPED' ? ['SHIPPED', 'DELIVERED']
   : status === 'CANCELLED' ? ['CANCELLED', 'PENDING', 'PROCESSING'] : allStatuses
@@ -66,6 +70,10 @@ const paymentLabels: Record<string, string> = {
   REJECTED: 'نیاز به رسید جدید', PAID: 'پرداخت تأییدشده', EXPIRED: 'مهلت پرداخت تمام شده',
 }
 const hasPaymentRecord = (order: Order) => Math.max(order.receipts?.length ?? 0, order._count?.receipts ?? 0) > 0
+
+function manualPaymentLabel(method?: string | null) {
+  return method && Object.hasOwn(MANUAL_PAYMENT_LABELS, method) ? MANUAL_PAYMENT_LABELS[method as ManualPaymentMethod] : null
+}
 
 type BulkMode = 'selected' | 'filtered'
 type BulkPreview = { key: string; token: string | null; rows: AdminOrderBulkPreviewRow[] }
@@ -217,12 +225,15 @@ export default function AdminOrdersPage() {
 
   useEffect(() => {
     if (typeof window === 'undefined') return
-    const initialSearch = new URLSearchParams(window.location.search).get('q')?.trim().slice(0, 120)
+    const initialParams = new URLSearchParams(window.location.search)
+    const orderId = initialParams.get('orderId')?.trim().slice(0, 120)
+    const initialSearch = orderId || initialParams.get('q')?.trim().slice(0, 120)
     let active = true
     void Promise.resolve().then(() => {
       if (active && initialSearch) {
         setSearch(initialSearch)
         setFilters(previous => ({ ...previous, q: initialSearch, page: 1 }))
+        if (orderId) setExpandedId(orderId)
       }
     })
     return () => { active = false }
@@ -632,7 +643,11 @@ export default function AdminOrdersPage() {
                         disabled={!listReady || busy} onChange={() => toggleOrder(order.id)} />
                     </label></td>}
                     <td className="px-4 py-3 md:px-6 md:py-4 font-mono">#{order.id.slice(-6)}</td>
-                    <td className="px-4 py-3 md:px-6 md:py-4 font-medium">{order.user.name}<span dir="ltr" className={ui.customerPhone}>{order.phone}</span></td>
+                    <td className="px-4 py-3 md:px-6 md:py-4 font-medium">
+                      {order.user?.name || order.recipientName || 'خریدار مهمان'}
+                      {order.phone && <span dir="ltr" className={ui.customerPhone}>{order.phone}</span>}
+                      {order.salesChannel && order.salesChannel !== 'ONLINE' && <span className={ui.orderChannel}>{salesChannelLabel(order.salesChannel, order.salesPlatform)}</span>}
+                    </td>
                     <td className="px-6 py-4">
                       <button
                         onClick={() => setExpandedId(expandedId === order.id ? null : order.id)}
@@ -681,7 +696,7 @@ export default function AdminOrdersPage() {
                           <p>شناسهٔ کامل سفارش: <bdi>{order.id}</bdi></p>
                           {order.postalCode && <p>کدپستی گیرنده: <bdi dir="ltr">{order.postalCode}</bdi></p>}
                           {order.trackingCode && <p>کد رهگیری مرسوله: <bdi dir="ltr">{order.trackingCode}</bdi></p>}
-                          <Link href={`/admin/shipments?orderId=${encodeURIComponent(order.id)}`} className="inline-block text-brand underline underline-offset-4">ثبت و مدیریت رهگیری مرسوله</Link>
+                          {(!order.salesChannel || order.salesChannel === 'ONLINE' || order.address) && <Link href={`/admin/shipments?orderId=${encodeURIComponent(order.id)}`} className="inline-block text-brand underline underline-offset-4">ثبت و مدیریت رهگیری مرسوله</Link>}
                           {order.items.map((item) => (
                             <div key={item.id} className="flex justify-between">
                               <span>
@@ -696,12 +711,13 @@ export default function AdminOrdersPage() {
                               {(order.productDiscount ?? 0) > 0 && <p className="flex justify-between gap-3 text-brand"><span>تخفیف محصولات</span><span>−{formatPrice(order.productDiscount!)} تومان</span></p>}
                               {(order.couponDiscount ?? 0) > 0 && <p className="flex justify-between gap-3 text-brand"><span>تخفیف کد {order.couponCode && <bdi>{order.couponCode}</bdi>}</span><span>−{formatPrice(order.couponDiscount!)} تومان</span></p>}
                             </>}
+                            {manualPaymentLabel(order.paymentMethod) && <p className="flex justify-between gap-3"><span className="text-mist">روش پرداخت</span><span>{manualPaymentLabel(order.paymentMethod)}</span></p>}
                             <p className="flex justify-between gap-3"><span className="text-mist">روش ارسال</span><span>{order.shippingMethodName || 'ثبت نشده'}</span></p>
                             <p className="flex justify-between gap-3"><span className="text-mist">هزینهٔ ارسال</span><span>{order.shippingCost === 0 ? 'رایگان' : `${formatPrice(order.shippingCost)} تومان`}</span></p>
                             <p className="flex justify-between gap-3 font-bold"><span>مجموع سفارش</span><span>{formatPrice(order.total)} تومان</span></p>
                           </div>
                           <div className="border-t border-line pt-2 flex justify-between text-mist">
-                            <span>گیرنده: {order.recipientName || order.user.name} | آدرس: {order.address} | تلفن: {order.phone}</span>
+                            <span>گیرنده: {order.recipientName || order.user?.name || 'خریدار مهمان'}{order.address && ` | آدرس: ${order.address}`}{order.phone && ` | تلفن: ${order.phone}`}</span>
                           </div>
                           <InvoiceDownload orderId={order.id} status={order.status} invoice={order.invoice} />
                         </div>

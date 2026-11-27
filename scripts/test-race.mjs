@@ -1,5 +1,11 @@
 import { PrismaClient } from '@prisma/client'
 
+const customerPassword = process.env.SEED_CUSTOMER_PASSWORD
+const secondCustomerPassword = process.env.RACE_TEST_SECOND_CUSTOMER_PASSWORD
+if (!customerPassword || !secondCustomerPassword) {
+  throw new Error('Set SEED_CUSTOMER_PASSWORD and RACE_TEST_SECOND_CUSTOMER_PASSWORD for the two test customers.')
+}
+
 const prisma = new PrismaClient()
 const base = 'http://localhost:3000'
 const SLUG = 'new-balance'
@@ -52,8 +58,8 @@ console.log(`موجودی اولیه ${SLUG}: ${originalStock}`)
 await prisma.product.update({ where: { id: product.id }, data: { stock: 1 } })
 
 // دو کاربر مختلف لاگین میکنند
-const cookieA = await login('user@test.com', 'user123')
-const cookieB = await login('newuser@test.com', 'test1234')
+const cookieA = await login('user@test.com', customerPassword)
+const cookieB = await login('newuser@test.com', secondCustomerPassword)
 
 // شلیک همزمان دو سفارش
 const [resultA, resultB] = await Promise.allSettled([

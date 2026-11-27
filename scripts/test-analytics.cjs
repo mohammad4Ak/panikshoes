@@ -20,7 +20,7 @@ function load(file, dependencies = {}, globals = {}) {
   vm.runInNewContext(code, context)
   return context.module.exports
 }
-const sales = load('src/lib/sales-report.ts')
+const sales = load('src/lib/sales-report.ts', { './sales-channel': load('src/lib/sales-channel.ts') })
 const helpers = load('src/lib/analytics.ts', {
   'node:crypto': nodeCrypto, 'node:net': require('node:net'), '@/lib/sales-report': sales,
 })

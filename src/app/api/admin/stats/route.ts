@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { auth } from '@/lib/auth'
-import { buildSalesReport, parseSalesRange, salesOrderSelect, SalesReportValidationError } from '@/lib/sales-report'
+import { buildSalesReport, parseSalesChannelFilter, parseSalesRange, salesOrderSelect, SalesReportValidationError } from '@/lib/sales-report'
 
 const headers = { 'Cache-Control': 'private, no-store' }
 
@@ -16,10 +16,15 @@ export async function GET(request: Request) {
     }
 
     const now = new Date()
-    const range = parseSalesRange(new URL(request.url).searchParams, now)
+    const params = new URL(request.url).searchParams
+    const range = parseSalesRange(params, now)
+    const channel = parseSalesChannelFilter(params)
     const [orders, products, users] = await Promise.all([
       prisma.order.findMany({
-        where: { createdAt: { gte: range.previousStart, lt: range.end } },
+        where: {
+          createdAt: { gte: range.previousStart, lt: range.end },
+          ...(channel === 'all' ? {} : { salesChannel: channel }),
+        },
         select: salesOrderSelect,
       }),
       prisma.product.count(),

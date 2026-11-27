@@ -36,7 +36,8 @@ function order(id, overrides = {}) {
   }
 }
 
-const reports = loadModule('src/lib/sales-report.ts')
+const channels = loadModule('src/lib/sales-channel.ts')
+const reports = loadModule('src/lib/sales-report.ts', { './sales-channel': channels })
 const fixedNow = new Date('2026-09-30T10:00:00.000Z')
 const query = (values = {}) => new URLSearchParams(values)
 const customRange = (from, to = from) => reports.parseSalesRange(query({ range: 'custom', from, to }), fixedNow)
@@ -120,19 +121,25 @@ test('Payment classification treats paid cancellations separately and does not e
   assert.equal(reports.classifyPayment(order('unpaid-cancelled', { status: 'CANCELLED', verified: false })), 'unpaid_cancelled')
 })
 
-test('Ledger filters accept only explicit payment/status choices and bounded pagination', () => {
-  assert.deepEqual(plain(reports.parseLedgerFilters(query())), { payment: 'all', status: 'all', page: 1, pageSize: 25 })
+test('Ledger filters accept only explicit payment, status, channel, and method choices and bounded pagination', () => {
+  assert.deepEqual(plain(reports.parseLedgerFilters(query())), { payment: 'all', status: 'all', channel: 'all', method: 'all', page: 1, pageSize: 25 })
   for (const payment of ['all', 'paid', 'unpaid', 'paid_cancelled', 'unpaid_cancelled']) {
     assert.equal(reports.parseLedgerFilters(query({ payment })).payment, payment)
   }
   for (const status of ['all', 'PENDING', 'PROCESSING', 'SHIPPED', 'DELIVERED', 'CANCELLED']) {
     assert.equal(reports.parseLedgerFilters(query({ status })).status, status)
   }
+  for (const channel of ['all', ...Object.keys(channels.SALES_CHANNEL_LABELS)]) {
+    assert.equal(reports.parseLedgerFilters(query({ channel })).channel, channel)
+  }
+  for (const method of ['all', ...Object.keys(channels.SALES_PAYMENT_METHOD_LABELS)]) {
+    assert.equal(reports.parseLedgerFilters(query({ method })).method, method)
+  }
   for (const pageSize of ['25', '50', '100']) {
     assert.equal(reports.parseLedgerFilters(query({ page: '2', pageSize })).pageSize, Number(pageSize))
   }
   for (const values of [
-    { payment: 'refunded' }, { status: 'PAID' }, { status: 'delivered' },
+    { payment: 'refunded' }, { status: 'PAID' }, { status: 'delivered' }, { channel: 'constructor' }, { method: 'constructor' },
     { page: '0' }, { page: '-1' }, { page: '1.5' }, { page: 'Infinity' },
     { pageSize: '0' }, { pageSize: '26' }, { pageSize: '1000' },
   ]) assert.throws(() => reports.parseLedgerFilters(query(values)), reports.SalesReportValidationError)
@@ -189,7 +196,7 @@ test('Discount accounting reconciles gross, direct discounts, coupon allocation,
   assert.equal(row.subtotal - row.discounts + row.shipping, row.total)
   assert.equal(row.couponCode, 'PANIK101')
   const cells = parseCsv(reports.salesLedgerCsv([row]))
-  assert.deepEqual(cells[1].slice(10), ['1000', '100', '101', '201', 'PANIK101'])
+  assert.deepEqual(cells[1].slice(10, 15), ['1000', '100', '101', '201', 'PANIK101'])
 })
 
 test('Historical null discount snapshots retain exact reported amounts with zero discount columns', () => {
@@ -203,7 +210,7 @@ test('Historical null discount snapshots retain exact reported amounts with zero
   assert.equal(report.summary.discounts, 0)
   assert.equal(report.topProducts[0].merchandise, 200000)
   const row = reports.buildSalesLedgerRow(historical)
-  assert.deepEqual(parseCsv(reports.salesLedgerCsv([row]))[1].slice(10), ['200000', '0', '0', '0', ''])
+  assert.deepEqual(parseCsv(reports.salesLedgerCsv([row]))[1].slice(10, 15), ['200000', '0', '0', '0', ''])
 })
 
 test('Coupon codes are escaped against spreadsheet formula injection in discount exports', () => {
@@ -345,11 +352,11 @@ test('Ledger rows use quantities and order snapshots and omit payment credential
 test('Timezone-sensitive report results are identical under UTC, Los Angeles and Tehran hosts', () => {
   const helperPath = path.join(__dirname, '../src/lib/sales-report.ts')
   const script = `
-    const { readFileSync } = require('node:fs');
-    const { transformSync } = require('esbuild');
+    const { buildSync } = require('esbuild');
     const vm = require('node:vm');
     const context = { module: { exports: {} }, Date, Intl, URLSearchParams };
-    vm.runInNewContext(transformSync(readFileSync(${JSON.stringify(helperPath)}, 'utf8'), { loader: 'ts', format: 'cjs', target: 'es2022' }).code, context);
+    const { outputFiles } = buildSync({ entryPoints: [${JSON.stringify(helperPath)}], bundle: true, write: false, format: 'cjs', platform: 'node', target: 'es2022' });
+    vm.runInNewContext(outputFiles[0].text, context);
     const reports = context.module.exports;
     const result = [
       ['range=30d', '2026-09-30T21:00:00Z'],
@@ -400,6 +407,7 @@ test('Excel CSV has a UTF-8 BOM, Persian headers, Tehran dates and undecorated n
   assert.equal(cells[1][1], '2026-09-30 00:00')
   assert.equal(cells[1][2], 'مشتری')
   assert.deepEqual(cells[1].slice(5, 9), ['2', '200000', '10000', '210000'])
+  assert.equal(cells[1].at(-1), channels.SALES_CHANNEL_LABELS.ONLINE)
 })
 
 test('CSV quotes and round-trips Persian, commas, quotes and multiline customer or shipping names', () => {
@@ -426,13 +434,21 @@ test('An empty CSV still has a valid BOM and its complete column header', () => 
   const csv = reports.salesLedgerCsv([])
   assert.equal(csv.charCodeAt(0), 0xFEFF)
   assert.equal(parseCsv(csv).length, 1)
-  assert.equal(parseCsv(csv)[0].length, 15)
+  assert.equal(parseCsv(csv)[0].length, 16)
 })
 
 function matches(row, where = {}) {
   if (where.AND && !where.AND.every((condition) => matches(row, condition))) return false
   if (where.OR && !where.OR.some((condition) => matches(row, condition))) return false
   if (where.verified !== undefined && row.verified !== where.verified) return false
+  if (where.salesChannel && (row.salesChannel ?? 'ONLINE') !== where.salesChannel) return false
+  if (Object.hasOwn(where, 'paymentMethod')) {
+    const method = row.paymentMethod ?? null
+    const filter = where.paymentMethod
+    if (!filter || typeof filter === 'string') {
+      if (method !== filter) return false
+    } else if (method === null || (filter.in && !filter.in.includes(method)) || filter.notIn?.includes(method)) return false
+  }
   if (typeof where.status === 'string' && row.status !== where.status) return false
   if (where.status && typeof where.status === 'object' && row.status === where.status.not) return false
   if (where.createdAt) {
@@ -532,12 +548,12 @@ test('The stats endpoint queries current and previous periods with only the requ
 test('Malformed report/filter/format queries return 400 before reads or exports', async () => {
   const h = routeHarness()
   for (const values of [
-    { range: 'anything' }, { from: '2026-02-29' }, { to: '2026-09-28' },
+    { range: 'anything' }, { from: '2026-02-29' }, { to: '2026-09-28' }, { channel: 'UNKNOWN' },
     { from: '2024-01-01', to: '2025-01-01' },
   ]) assert.equal((await h.stats(values)).status, 400)
   for (const values of [
-    { from: '2026-02-29' }, { payment: 'refunded' }, { status: 'UNKNOWN' },
-    { page: '0' }, { pageSize: '500' }, { format: 'xlsx' },
+    { from: '2026-02-29' }, { payment: 'refunded' }, { status: 'UNKNOWN' }, { channel: 'UNKNOWN' },
+    { page: '0' }, { pageSize: '500' }, { format: 'xlsx' }, { method: 'wrong' },
   ]) assert.equal((await h.ledger(values)).status, 400)
   assert.equal(h.calls.length, 0)
 })
@@ -545,13 +561,43 @@ test('Malformed report/filter/format queries return 400 before reads or exports'
 test('Duplicate scope parameters are rejected instead of letting chart, ledger and export disagree', async () => {
   const h = routeHarness()
   const scope = 'range=custom&from=2026-09-29&to=2026-09-30'
-  for (const suffix of ['&range=7d', '&from=2026-09-30', '&to=2026-10-01']) {
+  for (const suffix of ['&range=7d', '&from=2026-09-30', '&to=2026-10-01', '&channel=IN_PERSON&channel=INSTAGRAM']) {
     assert.equal((await h.rawStats(new Request(`http://localhost/api/admin/stats?${scope}${suffix}`))).status, 400)
   }
-  for (const suffix of ['&payment=paid&payment=unpaid', '&status=SHIPPED&status=DELIVERED', '&page=1&page=2', '&format=json&format=csv']) {
+  for (const suffix of ['&payment=paid&payment=unpaid', '&status=SHIPPED&status=DELIVERED', '&page=1&page=2', '&format=json&format=csv', '&channel=ONLINE&channel=IN_PERSON', '&method=bank_transfer&method=manual_cash']) {
     assert.equal((await h.rawLedger(new Request(`http://localhost/api/admin/reports/orders?${scope}${suffix}`))).status, 400)
   }
   assert.equal(h.calls.length, 0)
+})
+
+test('Channel filtering scopes current totals, previous totals, ledger and export to the same sales channel', async () => {
+  const platform = { salesChannel: 'OTHER_PLATFORM', salesPlatform: '=نمونه', user: null, recipientName: 'خریدار مهمان' }
+  const h = routeHarness({ rows: [
+    order('site'),
+    order('instagram', { salesChannel: 'INSTAGRAM' }),
+    order('platform', platform),
+    order('platform-previous', { ...platform, createdAt: new Date('2026-09-28T00:00:00Z'), total: 110000 }),
+  ] })
+  const all = await (await h.stats()).json()
+  assert.equal(all.summary.paidOrders, 3)
+
+  const filter = { channel: 'OTHER_PLATFORM' }
+  const report = await (await h.stats(filter)).json()
+  assert.equal(report.summary.receipts, 210000)
+  assert.equal(report.previous.receipts, 110000)
+  assert.equal(report.trend.reduce((sum, bucket) => sum + bucket.receipts, 0), 210000)
+
+  const ledger = await (await h.ledger(filter)).json()
+  assert.equal(ledger.filters.channel, 'OTHER_PLATFORM')
+  assert.deepEqual(ledger.orders.map(row => row.id), ['platform'])
+  assert.equal(ledger.orders[0].customerName, platform.recipientName)
+  assert.equal(ledger.orders[0].salesPlatform, platform.salesPlatform)
+
+  const cells = parseCsv(await (await h.ledger({ ...filter, format: 'csv' })).text())
+  assert.equal(cells.length, 2)
+  assert.equal(cells[0].at(-1), 'کانال فروش')
+  assert.equal(cells[1][0], 'platform')
+  assert.equal(cells[1].at(-1), "'=نمونه")
 })
 
 test('Ledger payment filters are exclusive and intersect fulfillment status and current dates', async () => {
@@ -570,6 +616,36 @@ test('Ledger payment filters are exclusive and intersect fulfillment status and 
   assert.equal((await (await routeHarness().ledger({ payment: 'paid', status: 'CANCELLED' })).json()).pagination.total, 0)
   const delivered = await (await routeHarness().ledger({ payment: 'paid', status: 'DELIVERED' })).json()
   assert.deepEqual(delivered.orders.map((row) => row.id), ['paid-start'])
+})
+
+test('Unified sales filter combines transfer aliases, dates and channel and returns only printable invoice metadata', async () => {
+  const issuedAt = new Date('2026-09-30T01:00:00.000Z')
+  const h = routeHarness({ rows: [
+    order('online-transfer', { paymentMethod: 'bank_transfer', invoice: { id: 61, issuedAt, snapshot: { sensitive: true } } }),
+    order('manual-transfer', { paymentMethod: 'manual_bank_transfer', salesChannel: 'IN_PERSON' }),
+    order('manual-cash', { paymentMethod: 'manual_cash', salesChannel: 'IN_PERSON' }),
+    order('pending-transfer', { paymentMethod: 'bank_transfer', verified: false }),
+    order('cancelled-transfer', { paymentMethod: 'bank_transfer', status: 'CANCELLED' }),
+    order('previous-transfer', { paymentMethod: 'bank_transfer', createdAt: new Date('2026-09-28T00:00:00.000Z') }),
+    order('no-method'),
+    order('legacy-method', { paymentMethod: 'legacy_payment' }),
+  ] })
+  const filter = { payment: 'paid', method: 'bank_transfer' }
+  const transfers = await (await h.ledger(filter)).json()
+  assert.equal(transfers.filters.method, 'bank_transfer')
+  assert.equal(transfers.pagination.total, 2)
+  assert.deepEqual(transfers.orders.map(row => row.id), ['online-transfer', 'manual-transfer'])
+  assert.equal(transfers.orders[0].paymentMethod, 'bank_transfer')
+  assert.deepEqual(transfers.orders[0].invoice, { id: 61, issuedAt: issuedAt.toISOString() })
+  assert.equal(transfers.orders[1].invoice, null)
+  assert.equal(channels.salesPaymentMethodLabel(transfers.orders[1].paymentMethod), channels.salesPaymentMethodLabel(transfers.orders[0].paymentMethod))
+
+  const manual = await (await h.ledger({ ...filter, channel: 'IN_PERSON' })).json()
+  assert.deepEqual(manual.orders.map(row => row.id), ['manual-transfer'])
+  const unknown = await (await h.ledger({ payment: 'paid', method: 'unknown' })).json()
+  assert.deepEqual(unknown.orders.map(row => row.id), ['no-method', 'legacy-method'])
+  const exported = parseCsv(await (await h.ledger({ ...filter, format: 'csv' })).text())
+  assert.deepEqual(exported.slice(1).map(row => row[0]), ['online-transfer', 'manual-transfer'])
 })
 
 test('Ledger pagination uses date/id ordering for ties and never leaks earlier or later days', async () => {

@@ -52,7 +52,7 @@ export async function readOrderDocumentJson(request: Request): Promise<Record<st
 export function storedInvoiceSnapshot(value: unknown, orderId: string): InvoiceSnapshot | null {
   if (!record(value) || value.schemaVersion !== 1 || value.currency !== 'تومان' || value.orderId !== orderId || !dateString(value.orderCreatedAt) ||
       !record(value.seller) || !text(value.seller.name, 300) || !record(value.buyer) || !text(value.buyer.name, 300) || !text(value.buyer.email, 254, false) ||
-      !record(value.recipient) || !text(value.recipient.name, 300) || !text(value.recipient.address, 4000) || !text(value.recipient.phone, 100) ||
+      !record(value.recipient) || !text(value.recipient.name, 300) || !text(value.recipient.address, 4000, false) || !text(value.recipient.phone, 100, false) ||
       !(value.shippingMethodName === null || text(value.shippingMethodName, 300)) || !integer(value.shippingCost) || !integer(value.subtotal) || !integer(value.total) ||
       !optionalMoney(value.productDiscount) || !optionalMoney(value.couponDiscount) || !optionalMoney(value.merchandiseTotal) ||
       !(value.couponCode === undefined || value.couponCode === null || text(value.couponCode, 200)) ||

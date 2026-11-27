@@ -75,6 +75,16 @@ test('Legacy recipient fallback, free shipping and absent carrier remain explici
   assert.equal(snapshot.total, 300000)
 })
 
+test('A paid guest sale issues an invoice with or without contact details', () => {
+  const guest = { ...order, user: null, address: '', phone: '', shippingMethodName: 'تحویل حضوری' }
+  const named = plain(buildInvoiceSnapshot(guest))
+  assert.deepEqual(named.buyer, { name: 'گیرنده', email: '' })
+  assert.deepEqual(named.recipient, { name: 'گیرنده', address: '', phone: '' })
+  const anonymous = buildInvoiceSnapshot({ ...guest, recipientName: null })
+  assert.equal(anonymous.buyer.name, 'خریدار مهمان')
+  assert.equal(anonymous.recipient.name, anonymous.buyer.name)
+})
+
 test('Stable invoice numbers use UTC issue year and sequence without truncation or order-placement dates', () => {
   assert.equal(formatInvoiceNumber({ id: 42, issuedAt: '2026-01-01T00:15:00+03:30' }), 'INV-2025-000042')
   assert.equal(formatInvoiceNumber({ id: 42, issuedAt: new Date('2026-10-01T00:00:00Z') }), 'INV-2026-000042')

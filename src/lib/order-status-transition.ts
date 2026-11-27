@@ -1,4 +1,4 @@
-import type { OrderStatus, Prisma } from '@prisma/client'
+import type { OrderStatus, Prisma, SalesChannel } from '@prisma/client'
 import { buildInvoiceSnapshot, isInvoiceEligibleStatus } from '@/lib/invoice'
 import { readSiteSettings } from '@/lib/site-settings'
 import { reacquireCouponReservation, releaseCouponReservation } from '@/lib/coupons'
@@ -22,10 +22,14 @@ export function isOrderStatus(value: unknown): value is OrderStatus {
 
 type TransitionOrder = Pick<Prisma.OrderGetPayload<{ include: typeof orderDetails }>, 'status' | 'paymentMethod' | 'paymentStatus' | 'verified'> & {
   invoice: { id: number } | null
+  salesChannel?: SalesChannel
 }
 
 /** Shared preflight. Inventory and coupon availability must still be checked in the write transaction. */
 export function evaluateOrderStatusTransition(existing: TransitionOrder, nextStatus: OrderStatus) {
+  if (existing.salesChannel && existing.salesChannel !== 'ONLINE' && (nextStatus === 'PENDING' || nextStatus === 'CANCELLED')) {
+    throw new StatusError('فروش دستی پرداخت‌شده فقط در وضعیت‌های پردازش، ارسال یا تحویل قابل پیگیری است')
+  }
   if (existing.paymentMethod === 'bank_transfer' && !existing.verified) {
     if (isInvoiceEligibleStatus(nextStatus)) {
       throw new StatusError('ابتدا واریز این سفارش را در بخش بررسی پرداخت‌ها تأیید کنید')
@@ -87,7 +91,7 @@ export async function updateOrderStatus(
     if (existing.couponId && !existing.verified) await releaseCouponReservation(tx, id, new Date())
   } else if (existing.status === 'CANCELLED') {
     await reserveInventory(tx, existing.items, { allowLegacy: true, context: { ...context, note: 'رزرو مجدد پس از بازگشایی سفارش' } })
-    if (existing.couponId && !existing.verified) await reacquireCouponReservation(tx, id, existing.userId, new Date())
+    if (existing.couponId && !existing.verified && existing.userId) await reacquireCouponReservation(tx, id, existing.userId, new Date())
   }
 
   if (plan.issueInvoice) {

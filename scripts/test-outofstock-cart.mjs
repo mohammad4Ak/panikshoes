@@ -1,5 +1,8 @@
 import { PrismaClient } from '@prisma/client'
 
+const customerPassword = process.env.SEED_CUSTOMER_PASSWORD
+if (!customerPassword) throw new Error('Set SEED_CUSTOMER_PASSWORD for the test customer.')
+
 const prisma = new PrismaClient()
 const base = 'http://localhost:3000'
 
@@ -33,7 +36,7 @@ const originalNbStock = nb.stock
 // نیوبالانس فقط ۱ عدد - سبد ۵ تا خواسته
 await prisma.product.update({ where: { id: nb.id }, data: { stock: 1 } })
 
-const cookie = await login('user@test.com', 'user123')
+const cookie = await login('user@test.com', customerPassword)
 
 const ordersBefore = await prisma.order.count({ where: { userId: (await prisma.user.findUnique({ where: { email: 'user@test.com' } })).id } })
 

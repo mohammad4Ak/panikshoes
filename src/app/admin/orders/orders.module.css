@@ -46,6 +46,7 @@
 .pagination > div { display: flex; gap: 8px; }
 .pagination button { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 40px; padding: 9px 17px; border-radius: 999px; background: white; border: 1px solid rgb(var(--theme-brand-soft, 229 237 231)); font-size: 11px; color: rgb(var(--theme-brand, 18 102 74)); }
 .customerPhone { display: block; margin-top: 4px; font-size: 10px; font-weight: 400; color: rgb(var(--theme-muted, 105 116 110)); text-align: start; }
+.orderChannel { display: block; margin-top: 4px; font-size: 10px; color: rgb(var(--theme-brand, 18 102 74)); overflow-wrap: anywhere; }
 .orderTime { display: block; font-size: 10px; margin-top: 3px; }
 .detailsButton { white-space: nowrap; }
 .statusCell { white-space: nowrap; }

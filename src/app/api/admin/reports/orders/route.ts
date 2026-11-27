@@ -31,7 +31,10 @@ export async function GET(request: Request) {
       const total = await tx.order.count({ where })
       if (csv && total > MAX_CSV_ORDERS) return { total, orders: [] }
       const orders = await tx.order.findMany({
-        where, select: { ...salesOrderSelect, user: { select: { name: true } } },
+        where, select: {
+          ...salesOrderSelect, salesChannel: true, salesPlatform: true, recipientName: true, user: { select: { name: true } },
+          paymentMethod: true, ...(!csv ? { invoice: { select: { id: true, issuedAt: true } } } : {}),
+        },
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         take: csv ? MAX_CSV_ORDERS + 1 : filters.pageSize,
         ...(csv ? {} : { skip: (filters.page - 1) * filters.pageSize }),
@@ -54,7 +57,7 @@ export async function GET(request: Request) {
     }
 
     const report: SalesLedgerReport = {
-      range: publicSalesRange(range), filters: { payment: filters.payment, status: filters.status },
+      range: publicSalesRange(range), filters: { payment: filters.payment, status: filters.status, channel: filters.channel, method: filters.method },
       orders: rows,
       pagination: { page: filters.page, pageSize: filters.pageSize, total, pages: Math.ceil(total / filters.pageSize) },
     }

@@ -147,7 +147,7 @@ export function adminOrdersWhere(filters: AdminOrdersFilters): Prisma.OrderWhere
       alternatives.push(
         { id: contains(value.replace(/^#(?=.)/, '')) },
         { user: { name: text } }, { user: { email: text } },
-        { recipientName: text }, { phone: text },
+        { recipientName: text }, { phone: text }, { salesPlatform: text },
         { items: { some: { productName: text } } },
         { items: { some: { product: { name: text } } } },
       )

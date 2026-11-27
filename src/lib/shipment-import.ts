@@ -264,7 +264,7 @@ export async function previewShipmentImport(tx: Prisma.TransactionClient, body: 
     })
     if (matches.length > 20) { row.error = 'بیش از ۲۰ سفارش مطابق وجود دارد؛ ستون شمارهٔ سفارش را نیز مشخص کنید.'; continue }
     row.candidates = matches.map(order => ({
-      id: order.id, recipientName: order.recipientName || order.user.name, phone: order.phone, postalCode: order.postalCode,
+      id: order.id, recipientName: order.recipientName || order.user?.name || 'خریدار مهمان', phone: order.phone, postalCode: order.postalCode,
       status: order.status, trackingCode: order.trackingCode, updatedAt: order.updatedAt.toISOString(),
       createdAt: order.createdAt.toISOString(), shippingMethodName: order.shippingMethodName, total: order.total,
     }))

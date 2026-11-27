@@ -185,7 +185,7 @@ const groupToggle = (app, id, mode = 'desktop') => nodes(nav(app, mode)).find((n
 const sectionNav = (app) => nodes(app.tree).find((node) => node.type === 'nav' && node.props['aria-label'] === 'بخش‌های تنظیمات عمومی')
 const routeHrefs = (tree) => links(tree).map(({ props }) => props.href)
 const groups = {
-  sales: ['/admin/orders', '/admin/payments', '/admin/shipments', '/admin/coupons'],
+  sales: ['/admin/sales', '/admin/orders', '/admin/payments', '/admin/shipments', '/admin/coupons'],
   catalog: ['/admin/products', '/admin/categories', '/admin/inventory'],
   customers: ['/admin/users', '/admin/reviews', '/admin/password-reset', '/admin/login-security'],
   settings: ['/admin/settings', '/admin/payment-methods', '/admin/shipping', '/admin/registration'],
@@ -200,6 +200,7 @@ const defaultQuickRoutes = ['/admin/orders', '/admin/products', '/admin/inventor
 const quickStorageKey = (userId = 'admin-one') => `panik-admin-quick-access:v1:${encodeURIComponent(userId)}`
 const quickNav = (app, mode = 'desktop') => nodes(app.tree).find((node) => node.type === 'nav' && node.props['aria-label'] === (mode === 'desktop' ? 'دسترسی سریع' : 'دسترسی سریع موبایل'))
 const routeLabels = {
+  '/admin/sales': 'فروش‌ها',
   '/admin/orders': 'سفارش‌ها', '/admin/payments': 'بررسی پرداخت‌ها', '/admin/shipments': 'رهگیری مرسوله‌ها', '/admin/coupons': 'کدهای تخفیف',
   '/admin/products': 'محصولات', '/admin/categories': 'دسته‌بندی محصولات', '/admin/inventory': 'انبارداری',
   '/admin/users': 'مدیریت کاربران', '/admin/reviews': 'نظرات و امتیازها', '/admin/password-reset': 'بازیابی رمز عبور', '/admin/login-security': 'امنیت ورود', '/admin/settings': 'تنظیمات عمومی',

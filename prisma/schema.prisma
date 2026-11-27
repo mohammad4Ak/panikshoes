@@ -340,8 +340,11 @@ model PageView {
 
 model Order {
   id                 String          @id @default(cuid())
-  user               User            @relation(fields: [userId], references: [id])
-  userId             String
+  user               User?           @relation(fields: [userId], references: [id], onDelete: Restrict)
+  userId             String?
+  salesChannel       SalesChannel    @default(ONLINE)
+  salesPlatform      String?
+  salesRecordedById  String?
   items              OrderItem[]
   invoice            Invoice?
   total              Int
@@ -383,6 +386,7 @@ model Order {
   @@index([postalCode])
   @@index([couponId])
   @@index([paymentMethod, paymentStatus, paymentExpiresAt])
+  @@index([salesChannel, createdAt])
 }
 
 model PaymentMethod {
@@ -576,6 +580,13 @@ enum OrderStatus {
   SHIPPED
   DELIVERED
   CANCELLED
+}
+
+enum SalesChannel {
+  ONLINE
+  IN_PERSON
+  INSTAGRAM
+  OTHER_PLATFORM
 }
 
 enum PaymentStatus {
