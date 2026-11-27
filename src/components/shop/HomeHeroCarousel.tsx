@@ -117,7 +117,7 @@ export default function HomeHeroCarousel({ products, intervalSeconds = 10 }: { p
     <div className={styles.imageSlot}>
       <div className={styles.imageFrame}>
         <div className={styles.backdrop} aria-hidden="true" />
-        <span className={styles.word} dir="ltr" aria-hidden="true">MOVE.</span>
+        <span className={styles.word} dir="ltr" aria-hidden="true">PANIK.</span>
         <div id={carouselId} className={`${home.heroShoe} ${styles.imageStage}`}>
           {slides.map((product, index) => {
             const active = index === activeIndex
@@ -126,7 +126,7 @@ export default function HomeHeroCarousel({ products, intervalSeconds = 10 }: { p
             </Link>
           })}
         </div>
-        <span className={styles.sticker} dir="ltr" aria-hidden="true">KEEP<br />MOVING <MoveUpRight aria-hidden="true" /></span>
+        <span className={styles.sticker} dir="ltr" aria-hidden="true">PANIK<br />SHOES <MoveUpRight aria-hidden="true" /></span>
         {multiple && <div className={styles.controls} role="group" aria-label="کنترل نمایش محصولات" onKeyDown={handleControlKey}>
           <button type="button" onClick={() => goTo(activeIndex - 1)} className={`${styles.controlButton} ${styles.previous}`} aria-label="نمایش محصول قبلی" aria-controls={carouselId} title="محصول قبلی"><ArrowRight size={20} aria-hidden="true" /></button>
           <button type="button" onClick={() => goTo(activeIndex + 1)} className={`${styles.controlButton} ${styles.next}`} aria-label="نمایش محصول بعدی" aria-controls={carouselId} title="محصول بعدی"><ArrowLeft size={20} aria-hidden="true" /></button>
