@@ -88,6 +88,7 @@ function mount({ products = [product(1), product(2), product(3)], intervalSecond
     'next/link': { __esModule: true, default: 'Link' },
     'next/image': { __esModule: true, default: 'Image' },
     'lucide-react': new Proxy({}, { get: (_, name) => name }),
+    './MadeInTabrizTag': { MadeInTabrizTag: 'MadeInTabrizTag' },
   }
   const css = { __esModule: true, default: new Proxy({}, { get: (_, name) => name }) }
   const compiledModule = { exports: {} }
@@ -149,6 +150,7 @@ test('Automatic rotation switches the image, caption and product URL together wi
   assert.deepEqual(activeLinks(app).map(node => node.props.href), ['/products/panik-2', '/products/panik-2'])
   assert.match(text(activeLinks(app)[1]), /کفش پانیک مدل 2/)
   assert.match(text(activeLinks(app)[1]), /از مجموعهٔ کفش زنانه/)
+  assert.equal(nodes(app.tree).filter(node => node.type === 'MadeInTabrizTag').length, 1)
   assert.deepEqual(nodes(app.tree).filter(node => node.type === 'button').map(node => node.props['aria-label']).sort(), ['نمایش محصول بعدی', 'نمایش محصول قبلی'].sort())
   app.tick(20000); assert.equal(active(app), '/products/panik-1')
   app.unmount()

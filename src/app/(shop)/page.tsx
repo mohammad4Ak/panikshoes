@@ -9,7 +9,9 @@ import { expireUnpaidOrders, methodAvailability } from '@/lib/payments'
 import { HomeBanner, HomeSelectionGuide, HomePurchaseInfo } from '@/components/shop/HomeContent'
 import { getSiteSettings } from '@/lib/site-settings'
 import { resolveHomeHeroSlides } from '@/lib/home-hero'
+import { readHomeBestsellers } from '@/lib/public-catalog'
 import HomeHeroCarousel from '@/components/shop/HomeHeroCarousel'
+import ProductCard from '@/components/shop/ProductCard'
 import styles from './home.module.css'
 
 const numbers = new Intl.NumberFormat('fa-IR')
@@ -23,7 +25,7 @@ export default async function HomePage() {
   // Prices and low-stock labels must reflect the current catalog after deployment.
   await connection()
   await expireUnpaidOrders()
-  const [products, heroProduct, categories, settings, shippingMethods, paymentCandidates] = await Promise.all([
+  const [products, heroProduct, categories, settings, shippingMethods, paymentCandidates, bestsellers] = await Promise.all([
     prisma.product.findMany({
       where: { status: 'PUBLISHED', inventoryConfigured: true, stock: { gt: 0 } }, include: { category: true },
       orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], take: 4,
@@ -50,7 +52,9 @@ export default async function HomePage() {
       where: { isActive: true }, orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
       select: { id: true, name: true, cardNumber: true, cardholderName: true },
     }),
+    readHomeBestsellers(),
   ])
+  const bestsellerPricingAt = Date.parse(bestsellers.pricedAt)
   const paymentMethods = paymentCandidates.filter((method) => methodAvailability(method).available)
     .map(({ id, name }) => ({ id, name }))
   const categoryHref = (slug: string) => {
@@ -101,7 +105,7 @@ export default async function HomePage() {
 
         <section className={styles.productSection} aria-labelledby="selection-title">
           <div className={styles.sectionHeading} data-reveal>
-            <div><p className={styles.sectionLabel}><span /> تازه رسیده‌ها</p><h2 id="selection-title">جفت بعدیِ تو کدومه؟</h2></div>
+            <div><p className={styles.sectionLabel}><span /> تازه رسیده‌ها</p><h2 id="selection-title">جفت بعدیت کدومه؟</h2></div>
             <Link className={styles.allLink} href="/products?stock=1" data-motion="action">همهٔ مدل‌های موجود <ArrowLeft size={18} /></Link>
           </div>
           {products.length ? <div className={styles.products}>
@@ -125,6 +129,18 @@ export default async function HomePage() {
         </section>
 
         <HomeSelectionGuide categories={categories} />
+
+        {bestsellers.items.length > 0 && <section className={styles.productSection} aria-labelledby="home-bestsellers-title">
+          <div className={styles.sectionHeading} data-reveal>
+            <h2 id="home-bestsellers-title">پرفروش‌های پانیک</h2>
+            <Link className={styles.allLink} href="/products?sort=bestselling&stock=1" data-motion="action">دیدن پرفروش‌ها <ArrowLeft size={18} aria-hidden="true" /></Link>
+          </div>
+          <div className={`${styles.products} ${styles.bestsellerProducts}`}>
+            {bestsellers.items.map(({ images, category, ...product }) => (
+              <ProductCard key={product.id} product={{ ...product, image: images[0] ?? '', category: category.name }} pricingAt={bestsellerPricingAt} />
+            ))}
+          </div>
+        </section>}
 
         <section className={styles.edits} aria-label="مجموعه‌های پیشنهادی">
           <Link href={categoryHref('sneaker')} className={styles.cityEdit} data-reveal>

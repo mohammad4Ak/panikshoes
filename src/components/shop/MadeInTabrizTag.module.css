@@ -1,0 +1,109 @@
+@keyframes panikWindSway {
+  0%, 100% { transform: rotate(0deg) rotateY(0deg) translateY(0); }
+  15% { transform: rotate(5.2deg) rotateY(11deg) translateY(-1px); }
+  31% { transform: rotate(-2.8deg) rotateY(-5deg) translateY(0.5px); }
+  47% { transform: rotate(2.4deg) rotateY(5deg) translateY(-0.5px); }
+  64% { transform: rotate(-1.3deg) rotateY(-2deg) translateY(0); }
+  81% { transform: rotate(4deg) rotateY(8deg) translateY(-0.8px); }
+}
+
+.tag {
+  --tag-width: clamp(50px, 39px + 7cqi, 70px);
+  --arrow-center: 51cqi;
+  position: absolute;
+  /* Allow for the swinging tag, half the 44px button and a visible gap. */
+  top: min(22cqi, calc(var(--arrow-center) - 33px - 1.58 * var(--tag-width)));
+  left: calc(0px - clamp(12px, 5cqi, 21px) - var(--side-extension, 0px));
+  z-index: 3;
+  width: var(--tag-width);
+  display: inline-flex;
+  perspective: 360px;
+  pointer-events: none;
+  user-select: none;
+  transform-origin: 50% 16%;
+  transform: rotate(-7deg);
+}
+
+@media (max-width: 700px) {
+  .tag {
+    /* Use the space beside the photo while keeping the tag inside the banner. */
+    left: max(calc(50cqi - 50vw + 40px), clamp(-58px, 25cqi - 98px, -16px));
+  }
+}
+
+@container (max-width: 200px) {
+  /* In the smallest frames the arrow sits at 58% of the 92cqi photo. */
+  .tag { --arrow-center: 58.36cqi; }
+}
+
+@media (width < 440px) {
+  .tag {
+    --tag-width: clamp(38px, 18cqi, 50px);
+    left: 1.5cqi;
+    /* The tilted card's top edge is lower on the left. */
+    top: clamp(10cqi, var(--arrow-center) - 29px - 1.58 * var(--tag-width), 18cqi);
+  }
+
+  @container (max-width: 175px) {
+    .tag { left: calc(4cqi + 4px); top: 15cqi; }
+  }
+}
+
+.sway {
+  display: inline-flex;
+  width: 100%;
+  transform-origin: 50% 16%;
+}
+
+.svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+  filter: drop-shadow(0 10px 18px rgb(var(--theme-ink, 20 33 28) / 0.24));
+}
+
+.body { fill: rgb(var(--theme-brand, 18 102 74)); }
+
+.holeRing,
+.cord {
+  fill: none;
+  stroke: rgb(var(--theme-accent, 215 247 106));
+  stroke-width: 1.6;
+}
+
+.holeRing { stroke-opacity: 0.65; }
+.cord { stroke-linecap: round; stroke-linejoin: round; }
+
+.title,
+.subtitle { font-family: var(--font-vazir, Vazirmatn), sans-serif; }
+
+.title {
+  fill: rgb(var(--theme-accent, 215 247 106));
+  font-size: 26px;
+  font-weight: 900;
+}
+
+.divider {
+  stroke: rgb(var(--theme-accent, 215 247 106));
+  stroke-opacity: 0.45;
+  stroke-width: 1.4;
+  stroke-dasharray: 3 3.6;
+  stroke-linecap: round;
+}
+
+.subtitle {
+  fill: rgb(var(--theme-page, 244 246 248));
+  fill-opacity: 0.9;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sway { animation: panikWindSway 5.8s ease-in-out infinite; }
+}
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .tag { transition: transform 300ms cubic-bezier(0.2, 0, 0, 1); }
+  :global([data-hero-frame]:hover) .tag { transform: translateY(-3px) rotate(-3deg); }
+}

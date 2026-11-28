@@ -40,6 +40,7 @@ function load(file, settings = baseSettings) {
     './SiteSettingsProvider': { useSiteSettings: () => settings },
     '@/components/auth/SessionActivityProvider': { useAppSession: () => ({ session: null, refresh: async () => null }) },
     '@/lib/site-settings': { getSiteSettings: async () => settings },
+    '@/lib/public-catalog': { readHomeBestsellers: async () => ({ items: [], pricedAt: new Date().toISOString() }) },
     '@/components/shop/HomeHeroCarousel': { __esModule: true, default: ({ products }) => React.createElement('div', { 'data-home-hero': true },
       products.map((item) => React.createElement('a', { key: item.id, href: '/products/' + encodeURIComponent(item.slug) }, item.name))), },
     '@/lib/cart': { useCart: (select) => select({ getItemsCount: () => 0 }) },

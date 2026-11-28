@@ -8,8 +8,6 @@
 .word { position: absolute; top: 0; left: 2cqi; color: rgb(var(--theme-line, 184 204 181)); opacity: .65; font: italic 900 24cqi / 1 Arial, sans-serif; letter-spacing: -1.8cqi; pointer-events: none; user-select: none; z-index: 1; }
 .root .imageStage { position: absolute; top: 5cqi; left: 4cqi; width: 92cqi; height: 92cqi; border-radius: 6cqi; mix-blend-mode: normal; z-index: 2; }
 .imageSlide { position: absolute; inset: 0; display: block; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .65s ease, visibility .65s; border-radius: inherit; }
-.sticker { position: absolute; top: 26cqi; left: 2cqi; width: 16cqi; height: 16cqi; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .5cqi; border-radius: 50%; background: rgb(var(--theme-accent, 215 247 106)); color: rgb(var(--theme-ink, 20 33 28)); font-size: clamp(9px, 3cqi, 21px); font-weight: 800; line-height: 1.12; text-align: center; transform: rotate(-12deg); pointer-events: none; user-select: none; z-index: 3; }
-.sticker svg { width: 4.2cqi; height: 4.2cqi; }
 .root .captionCard { position: absolute; inset: auto; top: 103cqi; left: 5cqi; width: 90cqi; min-width: 0; min-height: clamp(44px, 18cqi, 88px); margin: 0; padding: 2.5cqi 3.5cqi; border-radius: 5cqi; display: flex; align-items: center; direction: rtl; z-index: 5; }
 .captionStage { display: grid; width: 100%; min-width: 0; }
 .captionSlide { grid-area: 1 / 1; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: max(6px, 2cqi); opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .45s ease, visibility .45s; border-radius: 2cqi; }
@@ -31,9 +29,16 @@
 @media (min-width: 1024px) {
   .imageFrame { --side-extension: clamp(0px, calc((100vw - 1024px) * .08), 7cqi); }
   .backdrop { left: calc(-1 * var(--side-extension)); width: calc(100cqi + 2 * var(--side-extension)); }
-  .word, .sticker { left: calc(2cqi - var(--side-extension)); }
+  .word { left: calc(2cqi - var(--side-extension)); }
   .root .captionCard { left: calc(5cqi - var(--side-extension)); width: calc(90cqi + 2 * var(--side-extension)); }
   .controls { left: calc(4cqi - var(--side-extension)); width: calc(92cqi + 2 * var(--side-extension)); }
 }
 @container (max-width: 200px) { .previous { right: -28px; } .next { left: -28px; } .controlButton { top: 58%; } }
+@media (width < 440px) {
+  @container (max-width: 175px) {
+    /* A short phone leaves more space beside the picture than above the arrows. */
+    .previous { right: -48px; }
+    .next { left: -48px; }
+  }
+}
 @media (prefers-reduced-motion: reduce) { .imageSlide, .captionSlide, .controlButton { transition: none; } }

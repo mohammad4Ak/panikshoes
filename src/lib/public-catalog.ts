@@ -53,7 +53,12 @@ function approvedRatings(productId: Prisma.Sql) {
   ) ratings ON TRUE`
 }
 
-export async function readPublicCatalog(params: URLSearchParams, now = new Date(), db: Pick<Prisma.TransactionClient, '$queryRaw'> = prisma) {
+export async function readPublicCatalog(
+  params: URLSearchParams,
+  now = new Date(),
+  db: Pick<Prisma.TransactionClient, '$queryRaw'> = prisma,
+  { pageSize = PAGE_SIZE, soldOnly = false }: { pageSize?: number; soldOnly?: boolean } = {},
+) {
   const pageInput = toAsciiDigits(params.get('page') ?? '1')
   if (!/^[1-9][0-9]{0,5}$/.test(pageInput)) throw new ApiInputError('شمارهٔ صفحه نامعتبر است.')
   const page = Number(pageInput)
@@ -69,7 +74,7 @@ export async function readPublicCatalog(params: URLSearchParams, now = new Date(
   const order = Prisma.sql`${Object.hasOwn(sortColumns, sort) ? sortColumns[sort as keyof typeof sortColumns] : Prisma.empty}
     r."createdAt" DESC, r."id" ASC`
   const rankByRatings = sort === 'popular' || sort === 'views'
-  const rankBySales = sort === 'bestselling'
+  const rankBySales = sort === 'bestselling' || soldOnly
 
   // Match the paid class in sales-report: verified orders except cancellations.
   const salesRanking = rankBySales ? Prisma.sql`
@@ -116,11 +121,12 @@ export async function readPublicCatalog(params: URLSearchParams, now = new Date(
       FROM matching m
       ${rankByRatings ? approvedRatings(Prisma.sql`m."id"`) : Prisma.empty}
       ${salesRanking}
+      ${soldOnly ? Prisma.sql`WHERE sales."unitsSold" > 0` : Prisma.empty}
     ), selected AS (
       SELECT r.* FROM ranked r
-      ORDER BY ${order} LIMIT ${PAGE_SIZE} OFFSET ${(page - 1) * PAGE_SIZE}
+      ORDER BY ${order} LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}
     ), stats AS (
-      SELECT (SELECT COUNT(*) FROM matching) AS total,
+      SELECT (SELECT COUNT(*) FROM ${soldOnly ? Prisma.sql`ranked` : Prisma.sql`matching`}) AS total,
         (SELECT MIN(LEAST(
           CASE WHEN c."saleStartsAt" > clock."at" THEN c."saleStartsAt" END,
           CASE WHEN c."saleEndsAt" > clock."at" THEN c."saleEndsAt" END
@@ -150,8 +156,12 @@ export async function readPublicCatalog(params: URLSearchParams, now = new Date(
     ratingAverage: row.ratingAverage, ratingCount: Number(row.ratingCount), viewCount: row.viewCount,
   }])
   return {
-    items, total, page, hasMore: page * PAGE_SIZE < total,
+    items, total, page, hasMore: page * pageSize < total,
     nextPriceChangeAt: rows[0]?.nextPriceChangeAt?.toISOString() ?? null,
     pricedAt: now.toISOString(),
   }
+}
+
+export function readHomeBestsellers(now = new Date(), db: Pick<Prisma.TransactionClient, '$queryRaw'> = prisma) {
+  return readPublicCatalog(new URLSearchParams({ sort: 'bestselling', stock: '1' }), now, db, { pageSize: 4, soldOnly: true })
 }

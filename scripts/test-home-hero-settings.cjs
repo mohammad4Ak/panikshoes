@@ -364,6 +364,8 @@ function homeHarness(rows, overrides = {}) {
     '@/lib/home-hero': hero,
     '@/lib/pricing': load('src/lib/pricing.ts'),
     '@/components/shop/HomeHeroCarousel': { __esModule: true, default: 'HomeHeroCarousel' },
+    '@/components/shop/ProductCard': { __esModule: true, default: 'ProductCard' },
+    '@/lib/public-catalog': { readHomeBestsellers: async () => ({ items: [], pricedAt: new Date().toISOString() }) },
     './home.module.css': { __esModule: true, default: new Proxy({}, { get: (_, key) => key }) },
   }).default
   return { render: homepage, calls }

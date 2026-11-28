@@ -26,7 +26,7 @@ function catalogReader(db) {
     const file = path.resolve(__dirname, '..', 'src/lib', name + '.ts')
     const { code } = transformSync(readFileSync(file, 'utf8'), { loader: 'ts', format: 'cjs' })
     vm.runInNewContext(code, {
-      module: compiled, Date,
+      module: compiled, Date, URLSearchParams,
       require(dependency) {
         if (dependency === 'next/server') return { NextResponse: Response }
         if (dependency === '@prisma/client') return { Prisma }
@@ -37,7 +37,7 @@ function catalogReader(db) {
     }, { filename: file })
     return compiled.exports
   }
-  return load('public-catalog').readPublicCatalog
+  return load('public-catalog')
 }
 
 async function insertFixtures(tx) {
@@ -97,7 +97,7 @@ async function insertFixtures(tx) {
     ('review-6', 'model-02', 'reader-b', 2, 'APPROVED', ${now})`
 }
 
-async function testBestselling(tx, catalog, ids) {
+async function testBestselling(tx, catalog, homeBestsellers, ids) {
   await tx.$executeRaw`INSERT INTO pg_temp."Order"
     ("id", "userId", "total", "status", "verified", "paymentStatus", "address", "phone", "createdAt", "updatedAt")
     VALUES
@@ -108,6 +108,9 @@ async function testBestselling(tx, catalog, ids) {
       ('unverified', 'buyer', 200, 'PENDING', FALSE, 'AWAITING_REVIEW', '', '', ${now}, ${now}),
       ('cancelled', 'buyer', 180, 'CANCELLED', TRUE, 'PAID', '', '', ${now}, ${now}),
       ('expired', 'buyer', 160, 'CANCELLED', FALSE, 'EXPIRED', '', '', ${now}, ${now})`
+  await tx.$executeRaw`INSERT INTO pg_temp."Order"
+    ("id", "total", "status", "verified", "paymentStatus", "salesChannel", "address", "phone", "createdAt", "updatedAt")
+    VALUES ('in-person', 11, 'DELIVERED', TRUE, 'PAID', 'IN_PERSON', '', '', ${now}, ${now})`
   await tx.$executeRaw`INSERT INTO pg_temp."OrderItem"
     ("id", "orderId", "productId", "variantId", "quantity", "size", "color", "price")
     VALUES
@@ -118,7 +121,7 @@ async function testBestselling(tx, catalog, ids) {
       ('line-5', 'shipping', 'model-48', NULL, 8, 38, 'مشکی', 1),
       ('line-6', 'delivered', 'model-51', NULL, 8, 38, 'مشکی', 1000),
       ('line-7', 'shipping', 'model-46', NULL, 10, 38, 'مشکی', 1),
-      ('line-8', 'processing', 'model-52', NULL, 11, 38, 'مشکی', 1),
+      ('line-8', 'in-person', 'model-52', NULL, 11, 38, 'مشکی', 1),
       ('line-9', 'unverified', 'model-01', NULL, 200, 38, 'مشکی', 1),
       ('line-10', 'cancelled', 'model-02', NULL, 180, 38, 'مشکی', 1),
       ('line-11', 'expired', 'model-03', NULL, 160, 38, 'مشکی', 1)`
@@ -141,6 +144,25 @@ async function testBestselling(tx, catalog, ids) {
   const [ordinaryCard] = (await catalog({ q: 'pnk-50' })).items
   assert.deepEqual(card, ordinaryCard, 'Bestselling should not add internal sales information to cards')
   console.log('PASS all-time paid quantities across variants, cancellation exclusions and ranked pagination')
+
+  await tx.$executeRaw`UPDATE pg_temp."Product"
+    SET "inventoryConfigured" = TRUE, "stock" = 5, "price" = 90, "categoryId" = 'daily'
+    WHERE "id" = 'draft-model'`
+  await tx.$executeRaw`INSERT INTO pg_temp."OrderItem"
+    ("id", "orderId", "productId", "quantity", "size", "color", "price")
+    VALUES ('draft-line', 'delivered', 'draft-model', 190, 38, 'مشکی', 1),
+      ('archive-line', 'delivered', 'archive-model', 170, 38, 'مشکی', 1),
+      ('legacy-stock-line', 'delivered', 'model-47', 150, 38, 'مشکی', 1)`
+
+  const home = await homeBestsellers()
+  assert.deepEqual(ids(home), ['model-52', 'model-50', 'model-51', 'model-48'])
+  assert.ok(home.items.every(item => !Object.hasOwn(item, 'unitsSold')))
+
+  await tx.$executeRaw`UPDATE pg_temp."Product" SET "stock" = 0 WHERE "id" IN ('model-48', 'model-49', 'model-50', 'model-51')`
+  assert.deepEqual(ids(await homeBestsellers()), ['model-52'], 'Unsold products must not fill empty homepage slots')
+  await tx.$executeRaw`UPDATE pg_temp."Product" SET "stock" = 0 WHERE "id" = 'model-52'`
+  assert.deepEqual(ids(await homeBestsellers()), [])
+  console.log('PASS homepage top four from paid sales across channels, published and available only, with no zero-sale fill')
 }
 
 async function testCatalog() {
@@ -148,8 +170,9 @@ async function testCatalog() {
   try {
     await prisma.$transaction(async tx => {
       await insertFixtures(tx)
-      const read = catalogReader(tx)
-      const catalog = (params = {}, time = now) => read(new URLSearchParams(params), time)
+      const { readPublicCatalog, readHomeBestsellers } = catalogReader(tx)
+      const catalog = (params = {}, time = now) => readPublicCatalog(new URLSearchParams(params), time)
+      const homeBestsellers = () => readHomeBestsellers(now, tx)
       const ids = (result) => Array.from(result.items, item => item.id)
 
       const first = await catalog({ cat: 'daily' })
@@ -194,7 +217,7 @@ async function testCatalog() {
       await assert.rejects(catalog({ q: 'x'.repeat(201) }), { status: 400 })
       await assert.rejects(catalog({ page: '0' }), { status: 400 })
       console.log('PASS approved-only ratings, view ordering, localized search and input bounds')
-      await testBestselling(tx, catalog, ids)
+      await testBestselling(tx, catalog, homeBestsellers, ids)
       throw rollback
     }, { timeout: 20_000 })
     throw new Error('Catalog fixture transaction unexpectedly committed')

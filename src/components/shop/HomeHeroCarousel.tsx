@@ -3,9 +3,10 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import Link from 'next/link'
 import Image from 'next/image'
-import { ArrowLeft, ArrowRight, ArrowUpLeft, MoveUpRight } from 'lucide-react'
+import { ArrowLeft, ArrowRight, ArrowUpLeft } from 'lucide-react'
 import type { HomeHeroSlide } from '@/lib/home-hero'
 import home from '@/app/(shop)/home.module.css'
+import { MadeInTabrizTag } from './MadeInTabrizTag'
 import styles from './home-hero-carousel.module.css'
 
 export type { HomeHeroSlide } from '@/lib/home-hero'
@@ -115,7 +116,7 @@ export default function HomeHeroCarousel({ products, intervalSeconds = 10 }: { p
 
   return <div ref={root} className={styles.root} role="group" aria-roledescription={multiple ? 'carousel' : undefined} aria-label="مدل‌های پیشنهادی فروشگاه" aria-live="off">
     <div className={styles.imageSlot}>
-      <div className={styles.imageFrame}>
+      <div className={styles.imageFrame} data-hero-frame>
         <div className={styles.backdrop} aria-hidden="true" />
         <span className={styles.word} dir="ltr" aria-hidden="true">PANIK.</span>
         <div id={carouselId} className={`${home.heroShoe} ${styles.imageStage}`}>
@@ -126,10 +127,7 @@ export default function HomeHeroCarousel({ products, intervalSeconds = 10 }: { p
             </Link>
           })}
         </div>
-        <span className={styles.sticker} dir="rtl">
-          <span>ساخت<br />تبریز</span>
-          <MoveUpRight aria-hidden="true" />
-        </span>
+        <MadeInTabrizTag />
         {multiple && <div className={styles.controls} role="group" aria-label="کنترل نمایش محصولات" onKeyDown={handleControlKey}>
           <button type="button" onClick={() => goTo(activeIndex - 1)} className={`${styles.controlButton} ${styles.previous}`} aria-label="نمایش محصول قبلی" aria-controls={carouselId} title="محصول قبلی"><ArrowRight size={20} aria-hidden="true" /></button>
           <button type="button" onClick={() => goTo(activeIndex + 1)} className={`${styles.controlButton} ${styles.next}`} aria-label="نمایش محصول بعدی" aria-controls={carouselId} title="محصول بعدی"><ArrowLeft size={20} aria-hidden="true" /></button>
